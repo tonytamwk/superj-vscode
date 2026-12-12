@@ -1,0 +1,78 @@
+# SuperJ for Visual Studio Code
+
+Language support for [SuperJ](https://superj.dev), a stripped-down Java dialect that compiles to native code via LLVM. It is a port of the SuperJ IntelliJ plugin; the table below maps each plugin feature to its VS Code counterpart.
+
+## Features
+
+| IntelliJ plugin | VS Code extension |
+|---|---|
+| File type, syntax highlighter, commenter | `.sj` language, TextMate grammar (`arena`, `strict`, `local`, `struct`, `i128`/`i256`/`i512`, `cdouble`/`cfloat`, imaginary literals, `pure`/`noalloc`, `requires`/`ensures`/`invariant`, `// UNIT`), comment toggling, bracket matching, folding |
+| Structure view, breadcrumbs | Outline view, breadcrumbs, Go to Symbol in File / Workspace |
+| Completion (keywords, in-scope names, members by receiver type, imports, SDK) | Completion of locals, fields, members by inferred receiver type (chains, `this`, `super`, `new X()`, arrays), types from the workspace and the SDK with **auto-import**, `import` paths, annotations, plus snippets |
+| Go to declaration, find usages | Go to Definition, Hover (signature + `// doc:` comments), Find All References, highlight, Rename, Signature Help |
+| Annotator / diagnostics | `superj check` on save (whole Build.sj project, or the single file) with errors and warnings in the editor and Problems panel; claim-layer errors (`E_CAP_DENIED`, `E_ARCH_DENIED`, `E_IMPURE`, …) are tagged |
+| Build.sj manifest annotator | `capabilities` / `architecture` validation (known capability names, key/value pairs, complete-or-absent architecture), dependency path checks, manifest-key and capability completion |
+| Sync Build.sj + re-sync banner | **SuperJ: Sync Build.sj** indexes dependency sources (`superj sources --format=json`); a prompt appears when Build.sj changes |
+| Run configurations, run line markers | ▶ Run / Debug CodeLens on every `main`; Run/Debug buttons in the editor title; `superj` tasks (build, run, check, test, clean) |
+| Test runner (`// UNIT`, `@Test`) | Test Explorer and gutter ▶ for each `// UNIT` suite and `@Test` case, run through `superj test --file-filter … --case-filter …`, failures shown inline |
+| LLDB debugger (`sjlldb.py`) | Debug through `lldb-dap` with SuperJ data formatters: `String` shown as text, arrays as `int[3] {1, 2, 3}` with elements, objects with their fields (header hidden), `boolean`/`char` shown natively |
+| Console filter | Terminal links for `ContractViolation` and stack-frame locations (`at pkg.Cls.m(File.sj:41)`) |
+| New SuperJ Class action | **SuperJ: New SuperJ Class…** (explorer context menu): class, interface, enum, struct or `// UNIT` test suite, with the package inferred from `src/`/`test/` |
+
+## Requirements
+
+* The SuperJ toolchain. The extension finds it via, in order: the `superj.sjHome` setting, `SJ_HOME` in VS Code's environment, `SJ_HOME` from your login shell, then `superj` on `PATH`.
+* For debugging: `lldb-dap` from LLVM (on `PATH`, or set `superj.lldbDapPath`).
+
+## Settings
+
+| Setting | Default | |
+|---|---|---|
+| `superj.sjHome` | `""` | SuperJ install directory (`SJ_HOME`) |
+| `superj.superjPath` | `""` | `superj` executable |
+| `superj.clangPath` | `""` | clang for single-file links (`--clang-path`) |
+| `superj.lldbDapPath` | `""` | `lldb-dap` for debugging |
+| `superj.checkOnSave` | `true` | run `superj check` on save |
+| `superj.checkArgs` | `[]` | extra `superj check` flags, e.g. `--warn-alloc-in-loop` |
+| `superj.runArgs` | `[]` | program arguments for Run/Debug |
+
+## How runs work
+
+* **Inside a Build.sj project**: Run is `superj run [--main=<class>]`; Debug builds with `superj build [--main=<class>]` and launches `target/debug/<name>` under LLDB; tests run `superj test --file-filter <file> [--case-filter <case>]`.
+* **A loose `.sj` file**: `superj compile <file> --sdk-path $SJ_HOME/sdk --link --output <tmp>` (with `--debug` for Debug). Files under an enclosing `src/` directory are compiled together, so imports between them resolve.
+
+## Debug configuration
+
+```jsonc
+{
+  "type": "superj",
+  "request": "launch",
+  "name": "Debug SuperJ file",
+  "program": "${file}",          // the .sj file whose main to debug
+  "mainClass": "app.Main",       // optional
+  "args": [],
+  "cwd": "${workspaceFolder}"
+}
+```
+
+## Building from source
+
+```sh
+npm install
+npm run package      # compiles and produces superj-<version>.vsix
+code --install-extension superj-<version>.vsix
+```
+
+For development, open this folder in VS Code and press F5 (**Run SuperJ Extension**) to start an Extension Development Host.
+
+## Limitations
+
+SuperJ has no language server, so completion and navigation run on a structural scan of the source and SDK stubs (as the IntelliJ plugin's indexes did), not on the compiler's type checker. Overload resolution, generic type arguments and lambdas are approximated. Type errors come from `superj check`, which runs on save.
+
+## Contributing
+
+Bug reports and pull requests are welcome at [github.com/tonytamwk/superj-vscode](https://github.com/tonytamwk/superj-vscode/issues).
+
+## License
+
+[MIT](LICENSE)

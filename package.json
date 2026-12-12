@@ -1,0 +1,317 @@
+{
+  "name": "superj",
+  "displayName": "SuperJ",
+  "description": "Language support for SuperJ, a stripped-down Java dialect that compiles to native code via LLVM: highlighting, outline, completion, navigation, diagnostics, run, test and debug.",
+  "version": "1.0.1",
+  "publisher": "tonytamwk",
+  "license": "MIT",
+  "icon": "images/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tonytamwk/superj-vscode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tonytamwk/superj-vscode/issues"
+  },
+  "homepage": "https://github.com/tonytamwk/superj-vscode#readme",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Debuggers",
+    "Testing",
+    "Snippets"
+  ],
+  "keywords": [
+    "superj",
+    "sj",
+    "java",
+    "llvm",
+    "native"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "workspaceContains:**/*.sj",
+    "workspaceContains:Build.sj"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "superj",
+        "aliases": [
+          "SuperJ",
+          "superj"
+        ],
+        "extensions": [
+          ".sj"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/superj_file.svg",
+          "dark": "./icons/superj_file.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "superj",
+        "scopeName": "source.superj",
+        "path": "./syntaxes/superj.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "superj",
+        "path": "./snippets/superj.json"
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "superj"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "superj",
+        "label": "SuperJ (LLDB)",
+        "languages": [
+          "superj"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The .sj file whose main to debug. It is built with debug info first. Defaults to the active editor.",
+                "default": "${file}"
+              },
+              "mainClass": {
+                "type": "string",
+                "description": "Fully qualified main class (Build.sj projects). Defaults to the class in `program`."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Command-line arguments for the program.",
+                "default": []
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Working directory. Defaults to the project root.",
+                "default": "${workspaceFolder}"
+              },
+              "env": {
+                "type": "object",
+                "description": "Extra environment variables.",
+                "default": {}
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": false
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "superj",
+            "request": "launch",
+            "name": "Debug SuperJ file",
+            "program": "${file}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "SuperJ: Debug current file",
+            "description": "Build the active .sj file with debug info and run it under LLDB",
+            "body": {
+              "type": "superj",
+              "request": "launch",
+              "name": "Debug SuperJ file",
+              "program": "^\"\\${file}\""
+            }
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "superj.run",
+        "title": "Run SuperJ File",
+        "category": "SuperJ",
+        "icon": "$(play)"
+      },
+      {
+        "command": "superj.debug",
+        "title": "Debug SuperJ File",
+        "category": "SuperJ",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "superj.check",
+        "title": "Check (Type-check) Project or File",
+        "category": "SuperJ"
+      },
+      {
+        "command": "superj.syncBuild",
+        "title": "Sync Build.sj",
+        "category": "SuperJ"
+      },
+      {
+        "command": "superj.newFile",
+        "title": "New SuperJ Class\u2026",
+        "category": "SuperJ"
+      },
+      {
+        "command": "superj.showOutput",
+        "title": "Show Output",
+        "category": "SuperJ"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "superj.newFile",
+          "group": "navigation@9",
+          "when": "explorerResourceIsFolder"
+        }
+      ],
+      "editor/title/run": [
+        {
+          "command": "superj.run",
+          "group": "navigation@0",
+          "when": "resourceLangId == superj"
+        },
+        {
+          "command": "superj.debug",
+          "group": "navigation@1",
+          "when": "resourceLangId == superj"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "superj.run",
+          "when": "editorLangId == superj"
+        },
+        {
+          "command": "superj.debug",
+          "when": "editorLangId == superj"
+        }
+      ]
+    },
+    "taskDefinitions": [
+      {
+        "type": "superj",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "build",
+              "run",
+              "check",
+              "test",
+              "clean"
+            ],
+            "description": "The superj subcommand."
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra arguments."
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Directory holding Build.sj."
+          }
+        }
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "superj",
+        "owner": "superj",
+        "source": "superj",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.+?\\.sj):(\\d+):(\\d+):\\s*(error|warning|note)(?:\\[(\\w+)\\])?:\\s*(.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "code": 5,
+          "message": 6
+        }
+      }
+    ],
+    "configuration": {
+      "title": "SuperJ",
+      "properties": {
+        "superj.sjHome": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "SuperJ install directory (`SJ_HOME`). Takes precedence over the environment. When empty, `SJ_HOME` from VS Code's environment, then from your login shell, then the directory of `superj` on `PATH` is used."
+        },
+        "superj.superjPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to the `superj` executable. Defaults to `$SJ_HOME/bin/superj`, then `superj` on `PATH`."
+        },
+        "superj.clangPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Optional clang to link with (passed as `--clang-path` to single-file compiles)."
+        },
+        "superj.lldbDapPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to `lldb-dap` (or `lldb-vscode`) used for debugging. Defaults to the first one found on `PATH`."
+        },
+        "superj.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Run `superj check` when a `.sj` file is saved and show its diagnostics in the editor."
+        },
+        "superj.checkArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Extra arguments for `superj check`, e.g. `--warn-alloc-in-loop`."
+        },
+        "superj.runArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Program arguments used by **Run SuperJ File** (passed after `--`)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package --no-dependencies",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^3.2.0",
+    "typescript": "^5.6.0"
+  }
+}

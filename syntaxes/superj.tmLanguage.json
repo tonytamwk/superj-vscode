@@ -1,0 +1,430 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "SuperJ",
+  "scopeName": "source.superj",
+  "fileTypes": [
+    "sj"
+  ],
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#package"
+    },
+    {
+      "include": "#import"
+    },
+    {
+      "include": "#code"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.unit-marker.superj",
+          "match": "^\\s*(//)\\s*(UNIT)\\b.*$",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.comment.superj"
+            },
+            "2": {
+              "name": "keyword.other.unit-marker.superj"
+            }
+          }
+        },
+        {
+          "name": "comment.block.documentation.superj",
+          "begin": "/\\*\\*(?!/)",
+          "end": "\\*/",
+          "patterns": [
+            {
+              "name": "keyword.other.documentation.javadoc.superj",
+              "match": "@[a-zA-Z]+\\b"
+            }
+          ]
+        },
+        {
+          "name": "comment.block.superj",
+          "begin": "/\\*",
+          "end": "\\*/"
+        },
+        {
+          "name": "comment.line.double-slash.superj",
+          "begin": "//",
+          "end": "$",
+          "patterns": [
+            {
+              "name": "keyword.other.doc-tag.superj",
+              "match": "(?<=//)\\s*doc:"
+            }
+          ]
+        }
+      ]
+    },
+    "package": {
+      "match": "\\b(package)\\s+([A-Za-z_][\\w]*(?:\\s*\\.\\s*[A-Za-z_][\\w]*)*)\\s*(;)",
+      "captures": {
+        "1": {
+          "name": "keyword.other.package.superj"
+        },
+        "2": {
+          "name": "entity.name.namespace.superj"
+        },
+        "3": {
+          "name": "punctuation.terminator.superj"
+        }
+      }
+    },
+    "import": {
+      "match": "\\b(import)\\s+(?:(static)\\s+)?([A-Za-z_][\\w]*(?:\\s*\\.\\s*(?:[A-Za-z_][\\w]*|\\*))*)\\s*(;)",
+      "captures": {
+        "1": {
+          "name": "keyword.other.import.superj"
+        },
+        "2": {
+          "name": "storage.modifier.superj"
+        },
+        "3": {
+          "name": "entity.name.namespace.superj"
+        },
+        "4": {
+          "name": "punctuation.terminator.superj"
+        }
+      }
+    },
+    "code": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#annotations"
+        },
+        {
+          "include": "#type-declaration"
+        },
+        {
+          "include": "#arena"
+        },
+        {
+          "include": "#contracts"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#method-call"
+        },
+        {
+          "include": "#constants"
+        },
+        {
+          "include": "#types"
+        },
+        {
+          "include": "#operators"
+        },
+        {
+          "include": "#punctuation"
+        }
+      ]
+    },
+    "annotations": {
+      "match": "(@)(Override|Test|Ignore|VisibleForTesting|NoBoundsCheck|NoWarn|Scratch|Writes|NoRetain|NoAllocEscape|AllocatesPerCall|[A-Za-z_]\\w*)\\b",
+      "captures": {
+        "0": {
+          "name": "meta.annotation.superj"
+        },
+        "1": {
+          "name": "punctuation.definition.annotation.superj"
+        },
+        "2": {
+          "name": "storage.type.annotation.superj"
+        }
+      }
+    },
+    "type-declaration": {
+      "match": "\\b(class|interface|enum|struct)\\s+([A-Za-z_]\\w*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.class.superj"
+        },
+        "2": {
+          "name": "entity.name.type.class.superj"
+        }
+      }
+    },
+    "arena": {
+      "match": "\\b(?:(strict)\\s+)?(arena)\\s+([A-Za-z_]\\w*)?\\s*(?=\\{)",
+      "captures": {
+        "1": {
+          "name": "storage.modifier.strict.superj"
+        },
+        "2": {
+          "name": "keyword.control.arena.superj"
+        },
+        "3": {
+          "name": "entity.name.label.arena.superj"
+        }
+      }
+    },
+    "contracts": {
+      "patterns": [
+        {
+          "begin": "^\\s*(ensures)\\b",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.contract.superj"
+            }
+          },
+          "end": "$",
+          "patterns": [
+            {
+              "match": "\\bresult\\b",
+              "name": "variable.language.result.superj"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#keywords"
+            },
+            {
+              "include": "#method-call"
+            },
+            {
+              "include": "#types"
+            },
+            {
+              "include": "#operators"
+            },
+            {
+              "include": "#punctuation"
+            }
+          ]
+        },
+        {
+          "match": "^\\s*(requires|invariant)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.other.contract.superj"
+            }
+          }
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.superj",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.superj",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.superj",
+          "begin": "'",
+          "end": "'|$",
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
+        }
+      ]
+    },
+    "escapes": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.superj",
+          "match": "\\\\(?:u\\{?[0-9A-Fa-f]+\\}?|[0-7]{1,3}|x[0-9A-Fa-f]{2}|.)"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.superj",
+          "match": "\\b0[xX][0-9A-Fa-f_]+(?:i128|i256|i512|[lL])?\\b"
+        },
+        {
+          "name": "constant.numeric.binary.superj",
+          "match": "\\b0[bB][01_]+(?:i128|i256|i512|[lL])?\\b"
+        },
+        {
+          "name": "constant.numeric.float.superj",
+          "match": "(?<![\\w.])(?:\\d[\\d_]*\\.(?:\\d[\\d_]*)?|\\.\\d[\\d_]*)(?:[eE][+-]?\\d[\\d_]*)?(?:fi|di|i|[fFdD])?\\b|(?<![\\w.])\\d[\\d_]*(?:[eE][+-]?\\d[\\d_]*)(?:fi|di|i|[fFdD])?\\b|(?<![\\w.])\\d[\\d_]*(?:fi|di|[fFdD])\\b"
+        },
+        {
+          "name": "constant.numeric.integer.superj",
+          "match": "(?<![\\w.])\\d[\\d_]*(?:i128|i256|i512|[lL]|i)?\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.superj",
+          "match": "\\b(if|else|for|while|do|switch|case|default|break|continue|return|throw|try|catch|finally|assert|yield)\\b"
+        },
+        {
+          "name": "keyword.operator.new.superj",
+          "match": "\\b(new)\\b"
+        },
+        {
+          "name": "keyword.operator.instanceof.superj",
+          "match": "\\b(instanceof)\\b"
+        },
+        {
+          "name": "storage.modifier.superj",
+          "match": "\\b(public|private|protected|static|final|abstract|native|synchronized|transient|volatile|strictfp|const|local|strict|pure|noalloc|throws|extends|implements)\\b"
+        },
+        {
+          "name": "storage.type.primitive.superj",
+          "match": "\\b(void|boolean|byte|char|short|int|long|float|double|i128|i256|i512|cdouble|cfloat|string|var)\\b"
+        },
+        {
+          "name": "constant.language.boolean.superj",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "constant.language.null.superj",
+          "match": "\\bnull\\b"
+        },
+        {
+          "name": "variable.language.this.superj",
+          "match": "\\b(this|super)\\b"
+        },
+        {
+          "name": "keyword.other.reserved.superj",
+          "match": "\\b(goto|package|import)\\b"
+        },
+        {
+          "name": "storage.type.class.superj",
+          "match": "\\b(class|interface|enum|struct)\\b"
+        },
+        {
+          "name": "keyword.control.arena.superj",
+          "match": "\\barena\\b"
+        }
+      ]
+    },
+    "method-call": {
+      "match": "\\b([a-z_]\\w*)\\s*(?=\\()",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.superj"
+        }
+      }
+    },
+    "types": {
+      "match": "\\b([A-Z]\\w*)\\b",
+      "captures": {
+        "1": {
+          "name": "entity.name.type.superj"
+        }
+      }
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.lambda.superj",
+          "match": "->|::"
+        },
+        {
+          "name": "keyword.operator.assignment.compound.superj",
+          "match": ">>>=|<<=|>>=|[+\\-*/%&|^]="
+        },
+        {
+          "name": "keyword.operator.comparison.superj",
+          "match": "==|!=|<=|>="
+        },
+        {
+          "name": "keyword.operator.logical.superj",
+          "match": "&&|\\|\\||!"
+        },
+        {
+          "name": "keyword.operator.bitwise.superj",
+          "match": ">>>|<<|>>|[&|^~]"
+        },
+        {
+          "name": "keyword.operator.increment-decrement.superj",
+          "match": "\\+\\+|--"
+        },
+        {
+          "name": "keyword.operator.arithmetic.superj",
+          "match": "[+\\-*/%]"
+        },
+        {
+          "name": "keyword.operator.assignment.superj",
+          "match": "="
+        },
+        {
+          "name": "keyword.operator.ternary.superj",
+          "match": "[?:]"
+        },
+        {
+          "name": "keyword.operator.comparison.superj",
+          "match": "[<>]"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.terminator.superj",
+          "match": ";"
+        },
+        {
+          "name": "punctuation.separator.delimiter.superj",
+          "match": ","
+        },
+        {
+          "name": "punctuation.separator.period.superj",
+          "match": "\\."
+        },
+        {
+          "name": "punctuation.section.block.superj",
+          "match": "[{}]"
+        },
+        {
+          "name": "punctuation.section.brackets.superj",
+          "match": "[\\[\\]]"
+        },
+        {
+          "name": "punctuation.section.parens.superj",
+          "match": "[()]"
+        }
+      ]
+    },
+    "constants": {
+      "match": "\\b[A-Z][A-Z0-9_]*[A-Z0-9]\\b(?![a-z])",
+      "name": "variable.other.constant.superj"
+    }
+  }
+}
