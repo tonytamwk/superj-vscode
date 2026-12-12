@@ -6,9 +6,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { SymbolIndex } from './index';
-import { arrayField } from './manifest';
-import { allTypes, FileDecls, scanFile } from './scanner';
+import { SuperJServer } from './client';
+import { arrayField } from './common/manifest';
+import { Range0 } from './common/protocol';
+import { allTypes, FileDecls, scanFile } from './common/scanner';
 import {
     BUILD_FILE, findProject, lldbDap, output, readManifestString, resolveToolchain, run, sdkPath, shellQuote,
     sjHomeFailureMessage, toolEnv,
@@ -144,15 +145,15 @@ function singleFileSources(file: string): string[] {
     return out.length ? out : [file];
 }
 
-async function pickMain(uri: vscode.Uri, index: SymbolIndex): Promise<MainInfo | undefined> {
+async function pickMain(uri: vscode.Uri): Promise<MainInfo | undefined> {
     const doc = await vscode.workspace.openTextDocument(uri);
-    const mains = findMains(index.fileFor(doc).decls);
+    const mains = findMains(scanFile(doc.getText()));
     if (mains.length <= 1) return mains[0];
     const pick = await vscode.window.showQuickPick(mains.map(m => ({ label: m.qualifiedName, m })), { placeHolder: 'Which main?' });
     return pick?.m;
 }
 
-export async function runFile(uri: vscode.Uri | undefined, index: SymbolIndex, mainClass?: string) {
+export async function runFile(uri: vscode.Uri | undefined, mainClass?: string) {
     uri ??= vscode.window.activeTextEditor?.document.uri;
     if (!uri || !uri.fsPath.endsWith('.sj')) {
         void vscode.window.showErrorMessage('No SuperJ file specified.');
@@ -160,7 +161,7 @@ export async function runFile(uri: vscode.Uri | undefined, index: SymbolIndex, m
     }
     await saveIfDirty(uri);
     if (!mainClass) {
-        const m = await pickMain(uri, index);
+        const m = await pickMain(uri);
         if (!m) { void vscode.window.showErrorMessage('This file has no `static void main(String[] args)`.'); return; }
         mainClass = m.qualifiedName;
     }
@@ -178,11 +179,11 @@ export async function runFile(uri: vscode.Uri | undefined, index: SymbolIndex, m
     await vscode.tasks.executeTask(task);
 }
 
-export async function debugFile(uri: vscode.Uri | undefined, index: SymbolIndex, mainClass?: string) {
+export async function debugFile(uri: vscode.Uri | undefined, mainClass?: string) {
     uri ??= vscode.window.activeTextEditor?.document.uri;
     if (!uri) return;
     if (!mainClass) {
-        const m = await pickMain(uri, index);
+        const m = await pickMain(uri);
         if (!m) { void vscode.window.showErrorMessage('This file has no `static void main(String[] args)`.'); return; }
         mainClass = m.qualifiedName;
     }
@@ -213,31 +214,10 @@ function showToolchainError(msg: string) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// CodeLens: ▶ Run | Debug above each main (the run line marker).
-
-export class MainCodeLens implements vscode.CodeLensProvider {
-    private readonly changed = new vscode.EventEmitter<void>();
-    readonly onDidChangeCodeLenses = this.changed.event;
-    constructor(private index: SymbolIndex) {
-        index.onDidChange(() => this.changed.fire());
-    }
-    provideCodeLenses(doc: vscode.TextDocument): vscode.CodeLens[] {
-        if (doc.uri.fsPath.endsWith('Build.sj')) return [];
-        const out: vscode.CodeLens[] = [];
-        for (const m of findMains(this.index.fileFor(doc).decls)) {
-            const r = new vscode.Range(doc.positionAt(m.nameOffset), doc.positionAt(m.nameOffset + 4));
-            out.push(new vscode.CodeLens(r, { title: '$(play) Run', command: 'superj.run', arguments: [doc.uri, m.qualifiedName] }));
-            out.push(new vscode.CodeLens(r, { title: '$(debug-alt) Debug', command: 'superj.debug', arguments: [doc.uri, m.qualifiedName] }));
-        }
-        return out;
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
 // Debugging: build with debug info, then launch lldb-dap with the SuperJ data formatters.
 
 export class DebugConfigProvider implements vscode.DebugConfigurationProvider {
-    constructor(private ctx: vscode.ExtensionContext, private index: SymbolIndex) { }
+    constructor(private ctx: vscode.ExtensionContext, private server: SuperJServer) { }
 
     /** The F5 picker (Dynamic): debug the open file, plus every Build.sj entry point. */
     async provideDebugConfigurations(folder?: vscode.WorkspaceFolder): Promise<vscode.DebugConfiguration[]> {
@@ -255,7 +235,6 @@ export class DebugConfigProvider implements vscode.DebugConfigurationProvider {
      */
     async projectConfigurations(folder?: vscode.WorkspaceFolder): Promise<vscode.DebugConfiguration[]> {
         const folders = folder ? [folder] : (vscode.workspace.workspaceFolders ?? []);
-        await this.index.ready;
         const out: vscode.DebugConfiguration[] = [];
         for (const f of folders) {
             const ws = f.uri.fsPath;
@@ -268,7 +247,7 @@ export class DebugConfigProvider implements vscode.DebugConfigurationProvider {
                 const name = readManifestString(mbf, 'name');
                 const entry = readManifestString(mbf, 'entry');
                 if (!name || !entry) continue;   // a library, or not a project
-                const program = this.entryFile(root, entry);
+                const program = await this.entryFile(root, entry);
                 if (!program) continue;
                 const rel = (p: string) => {
                     const r = path.relative(ws, p);
@@ -289,9 +268,9 @@ export class DebugConfigProvider implements vscode.DebugConfigurationProvider {
     }
 
     /** The .sj file declaring `entry`: from the symbol index, else the conventional src/ path. */
-    private entryFile(root: string, entry: string): string | undefined {
-        const t = this.index.byQualifiedName(entry);
-        if (t && t.file.origin === 'workspace' && t.file.uri.fsPath.startsWith(root + path.sep)) return t.file.uri.fsPath;
+    private async entryFile(root: string, entry: string): Promise<string | undefined> {
+        const t = await this.server.findType(entry).catch(() => undefined);
+        if (t && t.origin === 'workspace' && t.uri.fsPath.startsWith(root + path.sep)) return t.uri.fsPath;
         const conventional = path.join(root, 'src', ...entry.split('.')) + '.sj';
         return fs.existsSync(conventional) ? conventional : undefined;
     }
@@ -379,43 +358,38 @@ export class TestSupport implements vscode.Disposable {
     readonly ctrl = vscode.tests.createTestController('superj', 'SuperJ');
     private disposables: vscode.Disposable[] = [];
 
-    constructor(private index: SymbolIndex) {
-        this.ctrl.resolveHandler = async () => { await this.index.ready; this.refreshAll(); };
-        this.ctrl.refreshHandler = async () => { await this.index.rebuild(); this.refreshAll(); };
+    constructor(private server: SuperJServer) {
+        serverRef = server;
+        this.ctrl.resolveHandler = () => this.refreshAll();
+        this.ctrl.refreshHandler = () => this.refreshAll();
         this.ctrl.createRunProfile('Run', vscode.TestRunProfileKind.Run, (req, tok) => this.runTests(req, tok), true);
-        this.disposables.push(this.ctrl, index.onDidChange(() => this.refreshAll()));
+        this.disposables.push(this.ctrl, server.onDidChangeIndex(() => void this.refreshAll()));
     }
 
     dispose() { this.disposables.forEach(d => d.dispose()); }
 
-    private refreshAll() {
+    private async refreshAll() {
+        let suites;
+        try { suites = await this.server.unitSuites(); } catch { return; }
+        const range = (r: Range0) => new vscode.Range(r.line, r.character, r.endLine, r.endCharacter);
         const seen = new Set<string>();
-        for (const f of this.index.allFiles()) {
-            if (f.origin !== 'workspace' || !f.decls.isUnitSuite) continue;
-            const id = f.uri.toString();
+        for (const s of suites) {
+            const id = s.uri;
+            const uri = vscode.Uri.parse(s.uri);
             seen.add(id);
             let item = this.ctrl.items.get(id);
-            const cls = allTypes(f.decls).find(t => !t.outer);
-            const label = cls?.name ?? path.basename(f.uri.fsPath, '.sj');
             if (!item) {
-                item = this.ctrl.createTestItem(id, label, f.uri);
+                item = this.ctrl.createTestItem(id, s.label, uri);
                 this.ctrl.items.add(item);
             }
-            item.label = label;
-            const p = f.lines.position(cls?.nameStart ?? 0);
-            item.range = new vscode.Range(p.line, p.character, p.line, p.character + label.length);
-            const cases: vscode.TestItem[] = [];
-            for (const t of allTypes(f.decls)) {
-                for (const m of t.members) {
-                    if (m.kind !== 'method' || !m.annotations.includes('Test')) continue;
-                    const c = this.ctrl.createTestItem(`${id}#${t.name}.${m.name}`, m.name, f.uri);
-                    const a = f.lines.position(m.nameStart);
-                    c.range = new vscode.Range(a.line, a.character, a.line, a.character + m.name.length);
-                    if (m.annotations.includes('Ignore')) c.description = 'ignored';
-                    cases.push(c);
-                }
-            }
-            item.children.replace(cases);
+            item.label = s.label;
+            item.range = range(s.range);
+            item.children.replace(s.cases.map(tc => {
+                const c = this.ctrl.createTestItem(`${id}#${tc.typeName}.${tc.name}`, tc.name, uri);
+                c.range = range(tc.range);
+                if (tc.ignored) c.description = 'ignored';
+                return c;
+            }));
         }
         this.ctrl.items.forEach(i => { if (!seen.has(i.id)) this.ctrl.items.delete(i.id); });
     }
@@ -488,7 +462,9 @@ export class TestSupport implements vscode.Disposable {
             else {
                 anyFailed = true;
                 const m = new vscode.TestMessage(res.message.trim() || 'FAILED');
-                const loc = res.location ?? (c.uri && c.range ? new vscode.Location(c.uri, c.range) : undefined);
+                const at = res.location && await resolveSourceName(res.location.file);
+                const loc = at ? new vscode.Location(at, new vscode.Position(res.location!.line, 0))
+                    : c.uri && c.range ? new vscode.Location(c.uri, c.range) : undefined;
                 if (loc) m.location = loc;
                 runner.failed(c, m, res.ms);
             }
@@ -498,7 +474,7 @@ export class TestSupport implements vscode.Disposable {
     }
 }
 
-interface CaseResult { status: 'ok' | 'failed' | 'ignored'; message: string; ms?: number; location?: vscode.Location }
+interface CaseResult { status: 'ok' | 'failed' | 'ignored'; message: string; ms?: number; location?: { file: string; line: number } }
 
 /** `test Class.method ... ok|FAILED|ignored` lines, with the indented failure text that follows. */
 export function parseTestOutput(text: string): Map<string, CaseResult> {
@@ -519,9 +495,7 @@ export function parseTestOutput(text: string): Map<string, CaseResult> {
             const at = /\(([\w.\/-]+\.sj):(\d+)\)|\bat\s+((?:\/|\.\/)?[\w.\/-]+\.sj):(\d+)/.exec(line);
             if (at && !cur.location) {
                 const f = at[1] ?? at[3];
-                const ln = +(at[2] ?? at[4]) - 1;
-                const uri = resolveSourceName(f);
-                if (uri) cur.location = new vscode.Location(uri, new vscode.Position(Math.max(0, ln), 0));
+                cur.location = { file: f, line: Math.max(0, +(at[2] ?? at[4]) - 1) };
             }
         }
     }
@@ -531,22 +505,19 @@ export function parseTestOutput(text: string): Map<string, CaseResult> {
 // ---------------------------------------------------------------------------------------------
 // Terminal links: ContractViolation / stack frames name a file without a full path.
 
-let sourceIndexRef: SymbolIndex | undefined;
+let serverRef: SuperJServer | undefined;
 
-function resolveSourceName(name: string): vscode.Uri | undefined {
+async function resolveSourceName(name: string): Promise<vscode.Uri | undefined> {
     if (path.isAbsolute(name) && fs.existsSync(name)) return vscode.Uri.file(name);
-    const files = sourceIndexRef?.allFiles() ?? [];
-    const norm = name.replace(/^\.\//, '');
-    const hit = files.find(f => f.uri.fsPath.endsWith(path.sep + norm)) ?? files.find(f => path.basename(f.uri.fsPath) === path.basename(norm));
-    return hit?.uri;
+    return serverRef?.findSourceFile(name).catch(() => undefined);
 }
 
 interface SjLink extends vscode.TerminalLink { uri: vscode.Uri; line: number }
 
 export class SourceLinkProvider implements vscode.TerminalLinkProvider<SjLink> {
-    constructor(index: SymbolIndex) { sourceIndexRef = index; }
+    constructor(server: SuperJServer) { serverRef = server; }
 
-    provideTerminalLinks(ctx: vscode.TerminalLinkContext): SjLink[] {
+    async provideTerminalLinks(ctx: vscode.TerminalLinkContext): Promise<SjLink[]> {
         const out: SjLink[] = [];
         // `at pkg.Class.method(File.sj:41)` and `… at src/model/Ledger.sj:41`
         const re = /\(([\w.$-]+\.sj):(\d+)\)|\bat\s+((?:\.?\/)?[\w.\/-]*\.sj):(\d+)/g;
@@ -554,7 +525,7 @@ export class SourceLinkProvider implements vscode.TerminalLinkProvider<SjLink> {
         while ((m = re.exec(ctx.line))) {
             const name = m[1] ?? m[3];
             if (path.isAbsolute(name)) continue; // VS Code links absolute paths itself
-            const uri = resolveSourceName(name);
+            const uri = await resolveSourceName(name);
             if (!uri) continue;
             const start = m.index + m[0].indexOf(name);
             const len = name.length + 1 + (m[2] ?? m[4]).length;

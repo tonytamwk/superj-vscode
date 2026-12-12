@@ -19,6 +19,17 @@ Language support for [SuperJ](https://superj.dev), a stripped-down Java dialect 
 | Console filter | Terminal links for `ContractViolation` and stack-frame locations (`at pkg.Cls.m(File.sj:41)`) |
 | New SuperJ Class action | **SuperJ: New SuperJ Class…** (explorer context menu): class, interface, enum, struct or `// UNIT` test suite, with the package inferred from `src/`/`test/` |
 
+## Language server
+
+Completion, navigation, hover, rename, outline, the Run/Debug CodeLens and all diagnostics come from the **SuperJ language server** (`src/server/`), which the extension starts automatically. It is a plain [LSP](https://microsoft.github.io/language-server-protocol/) server, so other editors can use it too:
+
+```sh
+npm install && npm run compile
+node out/server.js --stdio
+```
+
+It reads the `superj` configuration section (`sjHome`, `superjPath`, `checkOnSave`, `checkArgs`) through `workspace/configuration`, or from `initializationOptions` when the client cannot serve configuration. It indexes the workspace folders, the SDK stubs under `$SJ_HOME/sdk/stubs`, and dependency sources after a Build.sj sync. It runs `superj check` when a file is saved and publishes the results. Besides standard LSP, it answers a few `superj/*` requests used by the extension (Build.sj sync, check now, test suites, type and file lookup), listed in `src/common/protocol.ts`. Other clients can ignore them.
+
 ## Requirements
 
 * The SuperJ toolchain. The extension finds it via, in order: the `superj.sjHome` setting, `SJ_HOME` in VS Code's environment, `SJ_HOME` from your login shell, then `superj` on `PATH`.
@@ -63,11 +74,17 @@ npm run package      # compiles and produces superj-<version>.vsix
 code --install-extension superj-<version>.vsix
 ```
 
-For development, open this folder in VS Code and press F5 (**Run SuperJ Extension**) to start an Extension Development Host.
+For development, open this folder in VS Code and press F5 (**Run SuperJ Extension**) to start an Extension Development Host. `npm run watch` rebuilds on change. To debug the language server, use **Attach to SuperJ Language Server** once the host is running (the server listens for an inspector on port 6009 in development).
+
+The code is split three ways:
+
+* `src/server/`: the language server (symbol index, resolver, LSP features, diagnostics). It does not use the VS Code API.
+* `src/common/`: code shared by the server and the extension: the scanner, toolchain lookup, Build.sj parsing and the `superj/*` protocol.
+* `src/*.ts`: the extension itself: starting the server, run, debug, tests, tasks and the Build.sj sync command.
 
 ## Limitations
 
-SuperJ has no language server, so completion and navigation run on a structural scan of the source and SDK stubs (as the IntelliJ plugin's indexes did), not on the compiler's type checker. Overload resolution, generic type arguments and lambdas are approximated. Type errors come from `superj check`, which runs on save.
+The language server works from a structural scan of the source and SDK stubs (as the IntelliJ plugin's indexes did), not from the compiler's type checker. Overload resolution, generic type arguments and lambdas are approximated. Type errors come from `superj check`, which runs on save, so they reflect the file as saved, not unsaved edits.
 
 ## Contributing
 

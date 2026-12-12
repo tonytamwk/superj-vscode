@@ -1,27 +1,28 @@
 import * as vscode from 'vscode';
-import { Checker, registerAnnotator } from './diagnostics';
-import { SymbolIndex } from './index';
-import { registerLanguageFeatures, SELECTOR } from './language';
+import { SuperJServer } from './client';
 import { registerManifestSupport } from './manifest';
 import { newSuperJFile } from './newFile';
 import {
-    DebugAdapterFactory, DebugConfigProvider, debugFile, MainCodeLens, runFile, SourceLinkProvider, TaskProvider, TestSupport,
+    DebugAdapterFactory, DebugConfigProvider, debugFile, runFile, SourceLinkProvider, TaskProvider, TestSupport,
 } from './run';
-import { output } from './toolchain';
+import { output, resolveToolchain, sjHomeFailureMessage } from './toolchain';
+
+/** Commands are invoked with a Uri from menus, and with a URI string from the server's CodeLens. */
+function toUri(u: vscode.Uri | string | undefined): vscode.Uri | undefined {
+    return typeof u === 'string' ? vscode.Uri.parse(u) : u;
+}
 
 export async function activate(ctx: vscode.ExtensionContext) {
-    const index = new SymbolIndex();
-    const checker = new Checker();
-    ctx.subscriptions.push(index, checker, output);
+    // Completion, navigation, hover, rename, outline, CodeLens and diagnostics come from the
+    // SuperJ language server (src/server); this side handles run, debug, tests and tasks.
+    const server = new SuperJServer(ctx);
+    ctx.subscriptions.push(server, output);
 
-    registerLanguageFeatures(ctx, index);
-    registerAnnotator(ctx);
-    registerManifestSupport(ctx, index);
+    registerManifestSupport(ctx, server);
 
-    const debugProvider = new DebugConfigProvider(ctx, index);
+    const debugProvider = new DebugConfigProvider(ctx, server);
     ctx.subscriptions.push(
-        new TestSupport(index),
-        vscode.languages.registerCodeLensProvider(SELECTOR, new MainCodeLens(index)),
+        new TestSupport(server),
         // Initial: resolves, and for a new launch.json adds only the Build.sj entry-point configs:
         // VS Code appends these to package.json's initialConfigurations, which already holds
         // "Debug SuperJ file", so that one must not be provided again here.
@@ -38,11 +39,11 @@ export async function activate(ctx: vscode.ExtensionContext) {
             provideDebugConfigurations: f => debugProvider.provideDebugConfigurations(f),
         }, vscode.DebugConfigurationProviderTriggerKind.Dynamic),
         vscode.debug.registerDebugAdapterDescriptorFactory('superj', new DebugAdapterFactory()),
-        vscode.window.registerTerminalLinkProvider(new SourceLinkProvider(index)),
+        vscode.window.registerTerminalLinkProvider(new SourceLinkProvider(server)),
         vscode.tasks.registerTaskProvider('superj', new TaskProvider()),
 
-        vscode.commands.registerCommand('superj.run', (uri?: vscode.Uri, main?: string) => runFile(uri, index, main)),
-        vscode.commands.registerCommand('superj.debug', (uri?: vscode.Uri, main?: string) => debugFile(uri, index, main)),
+        vscode.commands.registerCommand('superj.run', (uri?: vscode.Uri | string, main?: string) => runFile(toUri(uri), main)),
+        vscode.commands.registerCommand('superj.debug', (uri?: vscode.Uri | string, main?: string) => debugFile(toUri(uri), main)),
         vscode.commands.registerCommand('superj.check', async () => {
             const doc = vscode.window.activeTextEditor?.document;
             let uri = doc?.languageId === 'superj' ? doc.uri : undefined;
@@ -52,16 +53,26 @@ export async function activate(ctx: vscode.ExtensionContext) {
             }
             if (!uri) { void vscode.window.showWarningMessage('Open a .sj file or a folder with Build.sj to check.'); return; }
             if (doc?.isDirty) await doc.save();
-            await checker.check(uri, true);
+            const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'superj check…' },
+                () => server.check(uri!));
+            if (r.status === 'noToolchain') {
+                void vscode.window.showWarningMessage('SuperJ: cannot find the SuperJ toolchain (SJ_HOME).', 'Open Settings', 'Details')
+                    .then(c => {
+                        if (c === 'Open Settings') void vscode.commands.executeCommand('workbench.action.openSettings', 'superj.sjHome');
+                        if (c === 'Details') { output.appendLine(sjHomeFailureMessage(resolveToolchain())); output.show(); }
+                    });
+            } else if (r.status === 'failed') {
+                void vscode.window.showErrorMessage(`superj check failed (exit ${r.exitCode}). See the SuperJ output.`, 'Show Output')
+                    .then(c => { if (c) output.show(); });
+            } else if (r.status === 'ok') {
+                void vscode.window.setStatusBarMessage(`superj check: ${r.errors} error(s), ${r.warnings} warning(s)`, 5000);
+            }
         }),
         vscode.commands.registerCommand('superj.newFile', (uri?: vscode.Uri) => newSuperJFile(uri)),
         vscode.commands.registerCommand('superj.showOutput', () => output.show()),
-        vscode.workspace.onDidChangeConfiguration(e => {
-            if (e.affectsConfiguration('superj.sjHome') || e.affectsConfiguration('superj.superjPath')) void index.rebuild();
-        }),
     );
 
-    await index.rebuild();
+    await server.started.catch(e => output.appendLine(`[client] the SuperJ language server did not start: ${e}`));
 }
 
 export function deactivate() { /* disposables handle cleanup */ }
