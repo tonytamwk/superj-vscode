@@ -1,8 +1,8 @@
 {
   "name": "superj",
   "displayName": "SuperJ",
-  "description": "Language support for SuperJ, a stripped-down Java dialect that compiles to native code via LLVM: highlighting, outline, completion, navigation, diagnostics, run, test and debug.",
-  "version": "1.0.1",
+  "description": "Language support for SuperJ, a stripped-down Java dialect that compiles to native code via LLVM: a language server (completion, navigation, rename, diagnostics) plus highlighting, run, test and debug.",
+  "version": "1.1.0",
   "publisher": "tonytamwk",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -303,15 +303,23 @@
     }
   },
   "scripts": {
-    "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./",
+    "compile": "npm run typecheck && node esbuild.mjs",
+    "typecheck": "tsc --noEmit -p ./",
+    "watch": "node esbuild.mjs --watch",
     "package": "vsce package --no-dependencies",
-    "vscode:prepublish": "npm run compile"
+    "vscode:prepublish": "npm run typecheck && node esbuild.mjs --production"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.90.0",
     "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.24.2",
     "typescript": "^5.6.0"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1",
+    "vscode-languageserver": "^9.0.1",
+    "vscode-languageserver-textdocument": "^1.0.12",
+    "vscode-uri": "^3.0.8"
   }
 }

@@ -1,0 +1,317 @@
+// The SuperJ language server. Standalone: any LSP client can start it with
+//   node out/server.js --stdio
+// The VS Code extension starts it over IPC.
+
+import * as path from 'path';
+import {
+    CodeLens, CompletionItem, CompletionList, createConnection, DidChangeConfigurationNotification,
+    DidChangeWatchedFilesNotification, FileChangeType, InitializeParams, InitializeResult, ProposedFeatures,
+    ResponseError, TextDocuments, TextDocumentSyncKind, WatchKind,
+} from 'vscode-languageserver/node';
+import { TextDocument } from 'vscode-languageserver-textdocument';
+import {
+    CheckParams, CheckRequest, CheckResult, FindSourceFileParams, FindSourceFileRequest, FindSourceFileResult,
+    FindTypeParams, FindTypeRequest, FindTypeResult, IndexChangedNotification, ServerSettings, SyncBuildParams,
+    SyncBuildRequest, SyncBuildResult, ToolchainMissingNotification, UnitSuite, UnitSuitesRequest,
+} from '../common/protocol';
+import { allTypes } from '../common/scanner';
+import { resolveToolchain, sdkStubsDir, sjHomeFailureMessage, Toolchain } from '../common/toolchain';
+import { annotate, Checker, DiagnosticsHub, manifestDiagnostics } from './diagnostics';
+import { Features, manifestCompletion, RenameError } from './features';
+import { canonicalUri, FileEntry, isBuildFile, SymbolIndex, uriToPath } from './workspace';
+
+const connection = createConnection(ProposedFeatures.all);
+const documents = new TextDocuments(TextDocument);
+
+const DEFAULTS: ServerSettings = { sjHome: '', superjPath: '', checkOnSave: true, checkArgs: [] };
+let settings: ServerSettings = { ...DEFAULTS };
+let toolchain: Toolchain | undefined;
+let workspaceRoots: string[] = [];
+let canPullConfig = false;
+let canWatchFiles = false;
+let canWorkspaceFolders = false;
+let warnedNoToolchain = false;
+
+const log = (msg: string) => connection.console.log(msg);
+
+function tc(): Toolchain {
+    return toolchain ??= resolveToolchain(settings);
+}
+
+/** Open documents by canonical URI (clients may spell the same file differently). */
+function openText(uri: string): string | undefined {
+    const c = canonicalUri(uri);
+    for (const d of documents.all()) if (canonicalUri(d.uri) === c) return d.getText();
+    return undefined;
+}
+
+// Index changes: tell the client (test explorer, …) and re-validate open Build.sj files, debounced.
+let changeTimer: NodeJS.Timeout | undefined;
+function indexChanged() {
+    if (changeTimer) clearTimeout(changeTimer);
+    changeTimer = setTimeout(() => {
+        changeTimer = undefined;
+        void connection.sendNotification(IndexChangedNotification);
+        for (const d of documents.all()) if (isBuildFile(d.uri)) validateManifestDoc(d);
+    }, 300);
+}
+
+const index = new SymbolIndex(() => workspaceRoots, tc, () => sdkStubsDir(tc()), openText, indexChanged, log);
+const features = new Features(index);
+const hub = new DiagnosticsHub(connection);
+const checker = new Checker(hub, tc, () => settings.checkArgs, openText, log);
+
+function fileAt(uri: string): FileEntry | undefined {
+    return index.fileFor(uri, documents.get(uri)?.getText());
+}
+
+function projectPackages(buildFile: string): Set<string> {
+    const src = path.join(path.dirname(buildFile), 'src') + path.sep;
+    const s = new Set<string>();
+    for (const f of index.allFiles()) {
+        if (f.origin === 'workspace' && f.fsPath.startsWith(src) && f.decls.packageName) s.add(f.decls.packageName);
+    }
+    return s;
+}
+
+function validateManifestDoc(d: TextDocument) {
+    hub.set(d.uri, 'manifest', manifestDiagnostics(d, projectPackages(uriToPath(d.uri))));
+}
+
+async function loadSettings() {
+    if (canPullConfig) {
+        const s = await connection.workspace.getConfiguration('superj') as Partial<ServerSettings> | null;
+        settings = { ...DEFAULTS, ...(s ?? {}) };
+    }
+    toolchain = undefined;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lifecycle
+
+connection.onInitialize((params: InitializeParams): InitializeResult => {
+    const caps = params.capabilities;
+    canPullConfig = !!caps.workspace?.configuration;
+    canWatchFiles = !!caps.workspace?.didChangeWatchedFiles?.dynamicRegistration;
+    canWorkspaceFolders = !!caps.workspace?.workspaceFolders;
+    const init = params.initializationOptions as Partial<ServerSettings> | undefined;
+    settings = { ...DEFAULTS, ...(init ?? {}) };
+    workspaceRoots = params.workspaceFolders?.map(f => uriToPath(f.uri))
+        ?? (params.rootUri ? [uriToPath(params.rootUri)] : params.rootPath ? [params.rootPath] : []);
+
+    return {
+        capabilities: {
+            textDocumentSync: { openClose: true, change: TextDocumentSyncKind.Incremental, save: { includeText: false } },
+            completionProvider: { triggerCharacters: ['.', '@', '"', ','] },
+            signatureHelpProvider: { triggerCharacters: ['(', ','] },
+            hoverProvider: true,
+            definitionProvider: true,
+            referencesProvider: true,
+            documentHighlightProvider: true,
+            documentSymbolProvider: { label: 'SuperJ' },
+            workspaceSymbolProvider: true,
+            renameProvider: { prepareProvider: true },
+            codeLensProvider: { resolveProvider: false },
+            workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
+        },
+        serverInfo: { name: 'superj-language-server', version: '1.1.0' },
+    };
+});
+
+connection.onInitialized(async () => {
+    if (canPullConfig) void connection.client.register(DidChangeConfigurationNotification.type, { section: 'superj' });
+    if (canWatchFiles) {
+        void connection.client.register(DidChangeWatchedFilesNotification.type, {
+            watchers: [{ globPattern: '**/*.sj', kind: WatchKind.Create | WatchKind.Change | WatchKind.Delete }],
+        });
+    }
+    if (canWorkspaceFolders) {
+        connection.workspace.onDidChangeWorkspaceFolders(e => {
+            const removed = new Set(e.removed.map(f => uriToPath(f.uri)));
+            workspaceRoots = [...workspaceRoots.filter(r => !removed.has(r)), ...e.added.map(f => uriToPath(f.uri))];
+            void index.rebuild();
+        });
+    }
+    await loadSettings();
+    log(`[server] roots: ${workspaceRoots.join(', ') || '(none)'}; SJ_HOME: ${tc().sjHome ?? 'not found'}`);
+    await index.rebuild();
+});
+
+connection.onDidChangeConfiguration(async change => {
+    const before = JSON.stringify([settings.sjHome, settings.superjPath]);
+    if (canPullConfig) await loadSettings();
+    else {
+        settings = { ...DEFAULTS, ...((change.settings as { superj?: Partial<ServerSettings> })?.superj ?? {}) };
+        toolchain = undefined;
+    }
+    if (JSON.stringify([settings.sjHome, settings.superjPath]) !== before) {
+        warnedNoToolchain = false;
+        void index.rebuild();
+    }
+});
+
+connection.onDidChangeWatchedFiles(e => {
+    for (const c of e.changes) {
+        if (!c.uri.endsWith('.sj')) continue;
+        if (c.type === FileChangeType.Deleted) index.remove(c.uri);
+        else index.updateFromDisk(c.uri);
+    }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Documents
+
+function onContent(d: TextDocument) {
+    if (isBuildFile(d.uri)) validateManifestDoc(d);
+    else index.update(d.uri, d.getText());
+    hub.set(d.uri, 'editor', annotate(d.getText()));
+}
+
+documents.onDidOpen(e => onContent(e.document));
+documents.onDidChangeContent(e => onContent(e.document));
+documents.onDidClose(e => {
+    hub.set(e.document.uri, 'editor', []);
+    hub.set(e.document.uri, 'manifest', []);
+    // The buffer may have been discarded: fall back to what is on disk.
+    index.updateFromDisk(e.document.uri);
+});
+documents.onDidSave(e => {
+    if (!settings.checkOnSave) return;
+    void runCheck(e.document.uri);
+});
+
+async function runCheck(uri: string): Promise<CheckResult> {
+    const r = await checker.check(uri);
+    if (r.status === 'noToolchain' && !warnedNoToolchain) {
+        warnedNoToolchain = true;
+        const message = sjHomeFailureMessage(tc());
+        log(message);
+        void connection.sendNotification(ToolchainMissingNotification, { message });
+    }
+    return r;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Language features
+
+connection.onDocumentSymbol(p => {
+    const f = fileAt(p.textDocument.uri);
+    return f ? features.documentSymbols(f) : [];
+});
+
+connection.onWorkspaceSymbol(p => features.workspaceSymbols(p.query));
+
+connection.onDefinition(p => {
+    const f = fileAt(p.textDocument.uri);
+    return f ? features.definition(f, f.doc.offsetAt(p.position)) : undefined;
+});
+
+connection.onHover(p => {
+    const f = fileAt(p.textDocument.uri);
+    return f ? features.hover(f, f.doc.offsetAt(p.position)) : undefined;
+});
+
+connection.onReferences(p => {
+    const f = fileAt(p.textDocument.uri);
+    return f ? features.references(f, f.doc.offsetAt(p.position), p.context.includeDeclaration) : [];
+});
+
+connection.onDocumentHighlight(p => {
+    const f = fileAt(p.textDocument.uri);
+    return f ? features.highlights(f, f.doc.offsetAt(p.position)) : [];
+});
+
+connection.onPrepareRename(p => {
+    const f = fileAt(p.textDocument.uri);
+    if (!f) return null;
+    try {
+        return features.prepareRename(f, f.doc.offsetAt(p.position));
+    } catch (e) {
+        if (e instanceof RenameError) throw new ResponseError(0, e.message);
+        throw e;
+    }
+});
+
+connection.onRenameRequest(p => {
+    const f = fileAt(p.textDocument.uri);
+    if (!f) return null;
+    try {
+        return features.rename(f, f.doc.offsetAt(p.position), p.newName);
+    } catch (e) {
+        if (e instanceof RenameError) throw new ResponseError(0, e.message);
+        throw e;
+    }
+});
+
+connection.onCompletion((p): CompletionItem[] | CompletionList => {
+    const f = fileAt(p.textDocument.uri);
+    if (!f) return [];
+    const offset = f.doc.offsetAt(p.position);
+    if (isBuildFile(p.textDocument.uri)) {
+        const m = manifestCompletion(f.text, offset);
+        if (m) return m;
+        if (p.context?.triggerCharacter === '"' || p.context?.triggerCharacter === ',') return [];
+    } else if (p.context?.triggerCharacter === '"' || p.context?.triggerCharacter === ',') {
+        return [];  // those triggers exist for Build.sj only
+    }
+    return features.completion(f, offset);
+});
+
+connection.onSignatureHelp(p => {
+    const f = fileAt(p.textDocument.uri);
+    return f ? features.signatureHelp(f, f.doc.offsetAt(p.position)) : undefined;
+});
+
+connection.onCodeLens((p): CodeLens[] => {
+    if (isBuildFile(p.textDocument.uri)) return [];
+    const f = fileAt(p.textDocument.uri);
+    return f ? features.codeLenses(f) : [];
+});
+
+// ---------------------------------------------------------------------------------------------
+// SuperJ requests
+
+connection.onRequest(SyncBuildRequest, async (p: SyncBuildParams): Promise<SyncBuildResult> => index.syncBuild(p.root));
+
+// The client reports a missing toolchain for a check it asked for itself.
+connection.onRequest(CheckRequest, (p: CheckParams) => checker.check(p.uri));
+
+connection.onRequest(UnitSuitesRequest, async (): Promise<UnitSuite[]> => {
+    await index.ready;
+    const out: UnitSuite[] = [];
+    for (const f of index.allFiles()) {
+        if (f.origin !== 'workspace' || !f.decls.isUnitSuite) continue;
+        const cls = allTypes(f.decls).find(t => !t.outer);
+        const label = cls?.name ?? path.basename(f.fsPath, '.sj');
+        const range = (offset: number, len: number) => {
+            const a = f.doc.positionAt(offset);
+            return { line: a.line, character: a.character, endLine: a.line, endCharacter: a.character + len };
+        };
+        const suite: UnitSuite = { uri: f.uri, label, range: range(cls?.nameStart ?? 0, label.length), cases: [] };
+        for (const t of allTypes(f.decls)) {
+            for (const m of t.members) {
+                if (m.kind !== 'method' || !m.annotations.includes('Test')) continue;
+                suite.cases.push({ typeName: t.name, name: m.name, range: range(m.nameStart, m.name.length), ignored: m.annotations.includes('Ignore') });
+            }
+        }
+        out.push(suite);
+    }
+    return out;
+});
+
+connection.onRequest(FindTypeRequest, async (p: FindTypeParams): Promise<FindTypeResult> => {
+    await index.ready;
+    const t = index.byQualifiedName(p.qualifiedName);
+    return t ? { uri: t.file.uri, origin: t.file.origin } : null;
+});
+
+connection.onRequest(FindSourceFileRequest, async (p: FindSourceFileParams): Promise<FindSourceFileResult> => {
+    await index.ready;
+    const files = index.allFiles();
+    const norm = p.name.replace(/^\.\//, '');
+    const hit = files.find(f => f.fsPath.endsWith(path.sep + norm)) ?? files.find(f => path.basename(f.fsPath) === path.basename(norm));
+    return hit?.uri ?? null;
+});
+
+documents.listen(connection);
+connection.listen();

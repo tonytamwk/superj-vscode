@@ -4,18 +4,23 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import * as vscode from 'vscode';
-import { allTypes, FileDecls, LineMap, MemberDecl, scanFile, stripGenerics, TypeDecl } from './scanner';
-import { output, resolveToolchain, run, sdkStubsDir } from './toolchain';
+import { Location, Range } from 'vscode-languageserver';
+import { TextDocument } from 'vscode-languageserver-textdocument';
+import { URI } from 'vscode-uri';
+import { allTypes, FileDecls, MemberDecl, scanFile, stripGenerics, TypeDecl } from '../common/scanner';
+import { BUILD_FILE, run, Toolchain, walkSources } from '../common/toolchain';
 
 export type Origin = 'workspace' | 'dependency' | 'sdk';
 
 export interface FileEntry {
-    uri: vscode.Uri;
+    /** The document URI, in VS Code's canonical form. */
+    uri: string;
+    fsPath: string;
     decls: FileDecls;
-    lines: LineMap;
     origin: Origin;
     text: string;
+    /** Offset ↔ position conversion for this text. */
+    doc: TextDocument;
 }
 
 export interface TypeEntry {
@@ -23,62 +28,66 @@ export interface TypeEntry {
     file: FileEntry;
 }
 
-const EXCLUDE = '{**/target/**,**/node_modules/**,**/.git/**}';
+/** The canonical form of a file URI, so the same file always has the same key. */
+export function canonicalUri(uri: string): string {
+    const u = URI.parse(uri);
+    return u.scheme === 'file' ? URI.file(u.fsPath).toString() : u.toString();
+}
 
-export class SymbolIndex implements vscode.Disposable {
+export function uriToPath(uri: string): string {
+    return URI.parse(uri).fsPath;
+}
+
+export function pathToUri(p: string): string {
+    return URI.file(p).toString();
+}
+
+export function isBuildFile(uriOrPath: string): boolean {
+    return path.basename(uriOrPath.startsWith('file:') ? uriToPath(uriOrPath) : uriOrPath) === BUILD_FILE;
+}
+
+export class SymbolIndex {
     private files = new Map<string, FileEntry>();
     private byName = new Map<string, TypeEntry[]>();
     private byQualified = new Map<string, TypeEntry>();
     private dirty = true;
-    private disposables: vscode.Disposable[] = [];
     private extraRoots: string[] = [];
-    private readonly changed = new vscode.EventEmitter<void>();
-    readonly onDidChange = this.changed.event;
+    private generation = 0;
     ready: Promise<void> = Promise.resolve();
 
-    constructor() {
-        const watcher = vscode.workspace.createFileSystemWatcher('**/*.sj');
-        this.disposables.push(
-            watcher,
-            watcher.onDidCreate(u => { if (!isBuildFile(u)) this.indexPath(u, 'workspace'); }),
-            watcher.onDidChange(u => { if (!isBuildFile(u) && !this.isOpen(u)) this.indexPath(u, 'workspace'); }),
-            watcher.onDidDelete(u => this.remove(u)),
-            vscode.workspace.onDidChangeTextDocument(e => {
-                if (isIndexable(e.document)) this.update(e.document);
-            }),
-            vscode.workspace.onDidOpenTextDocument(d => { if (isIndexable(d)) this.update(d); }),
-            this.changed,
-        );
-    }
+    constructor(
+        private roots: () => string[],
+        private toolchain: () => Toolchain,
+        private stubsDir: () => string | undefined,
+        private openText: (uri: string) => string | undefined,
+        private onChange: () => void,
+        private log: (msg: string) => void,
+    ) { }
 
-    dispose() { this.disposables.forEach(d => d.dispose()); }
-
-    private isOpen(u: vscode.Uri) {
-        return vscode.workspace.textDocuments.some(d => d.uri.toString() === u.toString() && d.isDirty);
-    }
-
-    /** Full rebuild: workspace files, SDK stubs, and dependency roots from the last Build.sj sync. */
+    /** Full rebuild: SDK stubs, dependency roots from the last Build.sj sync, then workspace files. */
     rebuild(): Promise<void> {
+        const gen = ++this.generation;
         this.ready = (async () => {
-            this.files.clear();
-            const stubs = sdkStubsDir();
-            if (stubs) for (const f of walk(stubs)) this.indexFile(vscode.Uri.file(f), fs.readFileSync(f, 'utf8'), 'sdk');
-            for (const root of this.extraRoots) {
-                for (const f of walk(root)) {
-                    const u = vscode.Uri.file(f);
-                    if (!this.files.has(u.toString())) this.indexFile(u, fs.readFileSync(f, 'utf8'), 'dependency');
-                }
-            }
-            const uris = await vscode.workspace.findFiles('**/*.sj', EXCLUDE, 20000);
-            for (const u of uris) {
-                if (path.basename(u.fsPath) === 'Build.sj') continue;
+            const files = new Map<string, FileEntry>();
+            let n = 0;
+            const add = async (p: string, origin: Origin) => {
+                const uri = pathToUri(p);
+                if (files.has(uri)) return;
                 try {
-                    this.indexFile(u, fs.readFileSync(u.fsPath, 'utf8'), 'workspace');
+                    files.set(uri, makeEntry(uri, p, this.openText(uri) ?? fs.readFileSync(p, 'utf8'), origin));
                 } catch { /* unreadable */ }
-            }
-            for (const d of vscode.workspace.textDocuments) if (isIndexable(d)) this.indexFile(d.uri, d.getText(), 'workspace');
+                // Stay responsive to requests while indexing a large tree.
+                if (++n % 200 === 0) await new Promise(r => setImmediate(r));
+            };
+            for (const root of this.roots()) for (const f of walkSources(root)) await add(f, 'workspace');
+            for (const root of this.extraRoots) for (const f of walkSources(root)) await add(f, 'dependency');
+            const stubs = this.stubsDir();
+            if (stubs) for (const f of walkSources(stubs)) await add(f, 'sdk');
+            if (gen !== this.generation) return;  // superseded by a newer rebuild
+            this.files = files;
             this.dirty = true;
-            this.changed.fire();
+            this.log(`[index] ${files.size} file(s) indexed`);
+            this.onChange();
         })();
         return this.ready;
     }
@@ -88,33 +97,29 @@ export class SymbolIndex implements vscode.Disposable {
         return this.rebuild();
     }
 
-    update(doc: vscode.TextDocument) {
-        const prev = this.files.get(doc.uri.toString());
-        this.indexFile(doc.uri, doc.getText(), prev?.origin ?? 'workspace');
+    /** A document's text changed (open buffer, or on disk). */
+    update(uri: string, text: string) {
+        uri = canonicalUri(uri);
+        if (isBuildFile(uri)) return;
+        const prev = this.files.get(uri);
+        if (prev && prev.text === text) return;
+        this.files.set(uri, makeEntry(uri, uriToPath(uri), text, prev?.origin ?? 'workspace'));
         this.dirty = true;
-        this.changed.fire();
+        this.onChange();
     }
 
-    private indexPath(u: vscode.Uri, origin: Origin) {
-        try {
-            this.indexFile(u, fs.readFileSync(u.fsPath, 'utf8'), origin);
+    /** A file changed or appeared on disk. Ignored while the file is open: the buffer wins. */
+    updateFromDisk(uri: string) {
+        uri = canonicalUri(uri);
+        if (isBuildFile(uri) || this.openText(uri) !== undefined) return;
+        try { this.update(uri, fs.readFileSync(uriToPath(uri), 'utf8')); } catch { this.remove(uri); }
+    }
+
+    remove(uri: string) {
+        if (this.files.delete(canonicalUri(uri))) {
             this.dirty = true;
-            this.changed.fire();
-        } catch { /* gone */ }
-    }
-
-    private remove(u: vscode.Uri) {
-        this.files.delete(u.toString());
-        this.dirty = true;
-        this.changed.fire();
-    }
-
-    private indexFile(uri: vscode.Uri, text: string, origin: Origin): FileEntry {
-        const decls = scanFile(text);
-        const e: FileEntry = { uri, decls, lines: new LineMap(text), origin, text };
-        this.files.set(uri.toString(), e);
-        this.dirty = true;
-        return e;
+            this.onChange();
+        }
     }
 
     private rehash() {
@@ -138,12 +143,18 @@ export class SymbolIndex implements vscode.Disposable {
         this.dirty = false;
     }
 
-    /** Parsed declarations for a document, always current with the buffer. */
-    fileFor(doc: vscode.TextDocument): FileEntry {
-        const cur = this.files.get(doc.uri.toString());
-        if (cur && cur.text === doc.getText()) return cur;
-        const prevOrigin = cur?.origin ?? 'workspace';
-        const e = this.indexFile(doc.uri, doc.getText(), prevOrigin);
+    /** Parsed declarations for a document, current with `text` when given. */
+    fileFor(uri: string, text?: string): FileEntry | undefined {
+        uri = canonicalUri(uri);
+        const cur = this.files.get(uri);
+        text ??= this.openText(uri);
+        if (text === undefined) return cur;
+        if (cur && cur.text === text) return cur;
+        const e = makeEntry(uri, uriToPath(uri), text, cur?.origin ?? 'workspace');
+        if (!isBuildFile(uri)) {
+            this.files.set(uri, e);
+            this.dirty = true;
+        }
         return e;
     }
 
@@ -241,36 +252,39 @@ export class SymbolIndex implements vscode.Disposable {
         return out;
     }
 
-    location(f: FileEntry, offset: number, length = 0): vscode.Location {
-        const a = f.lines.position(offset), b = f.lines.position(offset + length);
-        return new vscode.Location(f.uri, new vscode.Range(a.line, a.character, b.line, b.character));
+    location(f: FileEntry, offset: number, length = 0): Location {
+        return Location.create(f.uri, Range.create(f.doc.positionAt(offset), f.doc.positionAt(offset + length)));
     }
 
     // -----------------------------------------------------------------------------------------
     // Build.sj sync: dependency source roots via `superj sources --format=json` (#4420).
 
-    async syncBuild(projectRoot: string, quiet = false): Promise<boolean> {
-        const tc = resolveToolchain();
-        const r = await run(tc.superj, ['sources', '--format=json'], projectRoot, { timeoutMs: 120000 });
+    async syncBuild(projectRoot: string): Promise<{ ok: boolean; roots: number; error?: string }> {
+        const tc = this.toolchain();
+        const r = await run(tc, tc.superj, ['sources', '--format=json'], projectRoot, { timeoutMs: 120000 });
         if (r.code !== 0) {
-            output.appendLine(`[sync] superj sources failed in ${projectRoot}:\n${r.stderr || r.stdout}`);
-            if (!quiet) vscode.window.showErrorMessage('SuperJ: Sync Build.sj failed. See the SuperJ output for details.', 'Show Output')
-                .then(c => { if (c) output.show(); });
-            return false;
+            const error = `superj sources failed in ${projectRoot}:\n${r.stderr || r.stdout}`;
+            this.log(`[sync] ${error}`);
+            return { ok: false, roots: 0, error };
         }
         const roots = new Set<string>();
         try {
             const json = JSON.parse(r.stdout.slice(r.stdout.indexOf('{')));
             collectDependencyRoots(json, projectRoot, roots);
         } catch (e) {
-            output.appendLine(`[sync] could not parse superj sources output: ${e}`);
-            return false;
+            const error = `could not parse superj sources output: ${e}`;
+            this.log(`[sync] ${error}`);
+            return { ok: false, roots: 0, error };
         }
-        output.appendLine(`[sync] ${projectRoot}: ${roots.size} dependency root(s)`);
+        this.log(`[sync] ${projectRoot}: ${roots.size} dependency root(s)`);
         const all = new Set([...this.extraRoots, ...roots]);
         await this.setDependencyRoots([...all]);
-        return true;
+        return { ok: true, roots: roots.size };
     }
+}
+
+function makeEntry(uri: string, fsPath: string, text: string, origin: Origin): FileEntry {
+    return { uri, fsPath, decls: scanFile(text), origin, text, doc: TextDocument.create(uri, 'superj', 0, text) };
 }
 
 /** Dependency directories from `superj sources --format=json`, skipping the project itself and the SDK. */
@@ -289,25 +303,5 @@ function collectDependencyRoots(json: unknown, projectRoot: string, roots: Set<s
     if (json && typeof json === 'object') {
         const deps = (json as Record<string, unknown>).dependencies;
         if (deps) visit(deps, 'dependencies');
-    }
-}
-
-function isBuildFile(u: vscode.Uri) {
-    return path.basename(u.fsPath) === 'Build.sj';
-}
-
-function isIndexable(d: vscode.TextDocument) {
-    return d.languageId === 'superj' && !isBuildFile(d.uri);
-}
-
-function* walk(dir: string, depth = 0): Generator<string> {
-    if (depth > 12) return;
-    let entries: fs.Dirent[];
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-        if (e.name === 'target' || e.name === '.git' || e.name === 'node_modules') continue;
-        const p = path.join(dir, e.name);
-        if (e.isDirectory()) yield* walk(p, depth + 1);
-        else if (e.isFile() && e.name.endsWith('.sj') && e.name !== 'Build.sj') yield p;
     }
 }

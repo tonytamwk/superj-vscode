@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+* Editor intelligence now runs in a SuperJ language server (`out/server.js`) instead of the extension host. Completion, go to definition, hover, references, highlights, rename, signature help, outline, workspace symbols, the Run/Debug CodeLens, `superj check` diagnostics, editor checks and Build.sj validation and completion are served over LSP. The server can also be used from other LSP editors (`node out/server.js --stdio`).
+* `superj check` parse errors (`File.sj:11:5: Parse error: …`, printed without an `error:` tag) now appear in the editor.
+* The extension is bundled with esbuild.
+
 ## 1.0.1
 
 First public release: a VS Code port of the SuperJ IntelliJ plugin 1.0.1.

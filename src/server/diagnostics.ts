@@ -1,0 +1,210 @@
+// Diagnostics: `superj check` (on save, or on request), the editor-side checks the IntelliJ
+// plugin's SuperJAnnotator made, and Build.sj manifest validation. LSP publishes one list per
+// file, so each source keeps its own layer and the hub publishes their union.
+
+import * as fs from 'fs';
+import * as path from 'path';
+import { Connection, Diagnostic, DiagnosticSeverity, Range } from 'vscode-languageserver';
+import { TextDocument } from 'vscode-languageserver-textdocument';
+import { validateManifest } from '../common/manifest';
+import { CheckResult } from '../common/protocol';
+import { findProject, run, sdkPath, Toolchain, toolchainMissing } from '../common/toolchain';
+import { canonicalUri, pathToUri, uriToPath } from './workspace';
+
+type Layer = 'check' | 'editor' | 'manifest';
+
+export class DiagnosticsHub {
+    private layers = new Map<string, Map<Layer, Diagnostic[]>>();
+
+    constructor(private connection: Connection) { }
+
+    set(uri: string, layer: Layer, diags: Diagnostic[]) {
+        uri = canonicalUri(uri);
+        const m = this.layers.get(uri) ?? new Map<Layer, Diagnostic[]>();
+        if (diags.length) m.set(layer, diags); else m.delete(layer);
+        if (m.size) this.layers.set(uri, m); else this.layers.delete(uri);
+        void this.connection.sendDiagnostics({ uri, diagnostics: [...m.values()].flat() });
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// superj check
+
+/** `file.sj:line:col: error[E_CODE]: message` (code optional), as superj prints it. */
+export const DIAG_RE = /^((?:[A-Za-z]:)?[^\s:][^:]*\.sj):(\d+):(\d+):\s*(error|warning|note|info)(?:\[(\w+)\])?:\s*(.*)$/;
+
+/** `file.sj:line:col: message` with no severity, as parse errors print: an error. */
+const UNTAGGED_RE = /^((?:[A-Za-z]:)?[^\s:][^:]*\.sj):(\d+):(\d+):\s*(.*)$/;
+
+function untagged(line: string): RegExpExecArray | null {
+    const m = UNTAGGED_RE.exec(line);
+    if (!m) return null;
+    // Same groups as DIAG_RE: file, line, col, severity, code, message.
+    const r = [m[0], m[1], m[2], m[3], 'error', undefined, m[4]] as unknown as RegExpExecArray;
+    return r;
+}
+
+/** Claim-layer codes (capabilities, architecture, purity, noalloc) — shown with a distinct source. */
+const CLAIM_CODES = new Set(['E_CAP_DENIED', 'E_ARCH_DENIED', 'E_IMPURE', 'E_CONTRACT_IMPURE', 'E_NOALLOC']);
+
+export function parseDiagnostics(out: string, cwd: string): { file: string; diag: Diagnostic }[] {
+    const res: { file: string; diag: Diagnostic }[] = [];
+    let last: Diagnostic | undefined;
+    for (const raw of out.split(/\r?\n/)) {
+        const line = raw.replace(/\x1b\[[0-9;]*m/g, '');
+        const m = DIAG_RE.exec(line) ?? untagged(line);
+        if (m) {
+            const [, file, l, c, sev, code, msg] = m;
+            const ln = Math.max(0, +l - 1), col = Math.max(0, +c - 1);
+            const d: Diagnostic = { range: Range.create(ln, col, ln, col + 1), message: msg, severity: severity(sev), source: 'superj' };
+            if (code) {
+                d.code = code;
+                if (CLAIM_CODES.has(code)) d.source = 'superj claims';
+            }
+            res.push({ file: path.resolve(cwd, file), diag: d });
+            last = d;
+            continue;
+        }
+        // Indented follow-up lines (help/notes) extend the previous message.
+        if (last && /^\s+(=|help|note|hint)\b/.test(line)) last.message += '\n' + line.trim();
+        else if (!line.trim()) last = undefined;
+    }
+    return res;
+}
+
+function severity(s: string): DiagnosticSeverity {
+    switch (s) {
+        case 'error': return DiagnosticSeverity.Error;
+        case 'warning': return DiagnosticSeverity.Warning;
+        default: return DiagnosticSeverity.Information;
+    }
+}
+
+export class Checker {
+    private running = new Map<string, AbortController>();
+    /** Files each check root last reported on, so a clean re-check clears them. */
+    private reported = new Map<string, Set<string>>();
+
+    constructor(
+        private hub: DiagnosticsHub,
+        private toolchain: () => Toolchain,
+        private checkArgs: () => string[],
+        private openText: (uri: string) => string | undefined,
+        private log: (msg: string) => void,
+    ) { }
+
+    /** Check the Build.sj project holding `uri`, or the single file when there is none. */
+    async check(uri: string): Promise<CheckResult> {
+        const tc = this.toolchain();
+        if (toolchainMissing(tc)) return { status: 'noToolchain', errors: 0, warnings: 0 };
+        const file = uriToPath(uri);
+        const project = findProject(file);
+        const extra = this.checkArgs();
+        let cwd: string, args: string[], key: string;
+        if (project) {
+            cwd = project.root;
+            args = ['check', ...extra];
+            key = project.root;
+        } else {
+            cwd = path.dirname(file);
+            args = ['check', file, ...extra];
+            const sdk = sdkPath(tc);
+            if (sdk) args.push('--sdk-path', sdk);
+            key = file;
+        }
+        this.running.get(key)?.abort();
+        const ac = new AbortController();
+        this.running.set(key, ac);
+        try {
+            const r = await run(tc, tc.superj, args, cwd, { timeoutMs: 300000, signal: ac.signal });
+            if (ac.signal.aborted) return { status: 'cancelled', errors: 0, warnings: 0 };
+            const text = r.stdout + '\n' + r.stderr;
+            this.log(`$ superj ${args.join(' ')}   (in ${cwd})\n${text.trim()}`);
+            const parsed = parseDiagnostics(text, cwd);
+            const byFile = new Map<string, Diagnostic[]>();
+            for (const p of parsed) {
+                const list = byFile.get(p.file) ?? [];
+                list.push(p.diag);
+                byFile.set(p.file, list);
+            }
+            for (const old of this.reported.get(key) ?? []) if (!byFile.has(old)) this.hub.set(pathToUri(old), 'check', []);
+            if (!project && !byFile.has(file)) this.hub.set(uri, 'check', []);
+            for (const [f, diags] of byFile) {
+                const u = pathToUri(f);
+                this.hub.set(u, 'check', this.widen(u, diags));
+            }
+            this.reported.set(key, new Set(byFile.keys()));
+            const errors = parsed.filter(p => p.diag.severity === DiagnosticSeverity.Error).length;
+            const warnings = parsed.length - errors;
+            if (r.code !== 0 && parsed.length === 0) {
+                return { status: 'failed', errors, warnings, exitCode: r.code, message: (r.stderr || r.stdout).trim().slice(-2000) };
+            }
+            return { status: 'ok', errors, warnings, exitCode: r.code };
+        } finally {
+            if (this.running.get(key) === ac) this.running.delete(key);
+        }
+    }
+
+    /** Point the squiggle at the whole token at the reported column, not a single character. */
+    private widen(uri: string, diags: Diagnostic[]): Diagnostic[] {
+        let text = this.openText(uri);
+        if (text === undefined) {
+            try { text = fs.readFileSync(uriToPath(uri), 'utf8'); } catch { return diags; }
+        }
+        const lines = text.split('\n');
+        for (const d of diags) {
+            const l = lines[d.range.start.line];
+            if (l === undefined) continue;
+            const c = d.range.start.character;
+            const m = /^[A-Za-z_$][\w$]*|^"(?:[^"\\]|\\.)*"|^\S/.exec(l.slice(c));
+            if (m) d.range = Range.create(d.range.start.line, c, d.range.start.line, c + m[0].length);
+        }
+        return diags;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Editor-side checks (no compiler round-trip), as SuperJAnnotator did.
+
+export function annotate(text: string): Diagnostic[] {
+    const out: Diagnostic[] = [];
+    // `requires`/`ensures` must sit between a signature and its body.
+    const lines = text.split('\n');
+    let inBlock = false;
+    lines.forEach((line, i) => {
+        let code = line;
+        if (inBlock) {
+            const e = code.indexOf('*/');
+            if (e < 0) return;
+            code = ' '.repeat(e + 2) + code.slice(e + 2);
+            inBlock = false;
+        }
+        code = code.replace(/"(?:[^"\\]|\\.)*"/g, s => ' '.repeat(s.length)).replace(/\/\/.*$/, '');
+        const b = code.indexOf('/*');
+        if (b >= 0 && code.indexOf('*/', b) < 0) { inBlock = true; code = code.slice(0, b); }
+        const cm = /^\s*(requires|ensures)\b/.exec(code);
+        if (cm) {
+            const prevCode = lines.slice(0, i).reverse().find(l => l.trim() && !l.trim().startsWith('//'))?.trim() ?? '';
+            if (prevCode.endsWith(';') || prevCode.endsWith('}') || prevCode.endsWith('{')) {
+                const col = line.indexOf(cm[1]);
+                out.push({
+                    range: Range.create(i, col, i, col + cm[1].length),
+                    message: `'${cm[1]}' clauses go between a method signature and its body.`,
+                    severity: DiagnosticSeverity.Warning,
+                    source: 'superj',
+                });
+            }
+        }
+    });
+    return out;
+}
+
+/** Build.sj validation, as LSP diagnostics. */
+export function manifestDiagnostics(doc: TextDocument, projectPackages: Set<string>): Diagnostic[] {
+    return validateManifest(doc.getText(), uriToPath(doc.uri), projectPackages).map(p => ({
+        range: Range.create(doc.positionAt(p.start), doc.positionAt(p.end)),
+        message: p.message,
+        severity: p.severity === 'error' ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
+        source: 'Build.sj',
+    }));
+}

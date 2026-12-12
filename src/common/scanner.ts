@@ -1,7 +1,7 @@
 // A small, error-tolerant lexer and declaration scanner for SuperJ source.
 //
-// SuperJ has no language server, so (like the IntelliJ plugin's SuperJDeclarationScanner) the
-// editor features run on a structural scan: package, imports, types, members and their ranges.
+// The compiler exposes no type-checker API, so (like the IntelliJ plugin's SuperJDeclarationScanner)
+// the language server works from a structural scan: package, imports, types, members and their ranges.
 // Bodies are skipped by brace matching; locals are recovered on demand by scanLocals().
 
 export const KEYWORDS = [
