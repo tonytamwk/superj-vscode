@@ -96,3 +96,22 @@ test('superj/check runs on the files on disk', { skip }, async () => {
     const r = await c.request('superj/check', { uri: c.uri(MAIN) });
     assert.deepEqual([r.status, r.errors], ['ok', 0]);
 });
+
+test('checking unsaved edits never writes to the real files (file moved while open)', { skip }, async () => {
+    // A file the mirror has linked moves on disk while its old buffer is still open, as during
+    // a rename. Its buffer must go into the mirror only, not through the stale link.
+    const rel = 'app/src/app/Moved.sj', moved = 'app/src/app/Moved2.sj';
+    const text = 'package app;\n\nclass Moved {\n}\n';
+    fs.writeFileSync(`${root}/${rel}`, text);
+    c.change(MAIN, main + '\n// one\n');
+    await c.waitFor(() => c.diags(MAIN) !== undefined, 15000);
+    await new Promise(r => setTimeout(r, 1500));
+    fs.renameSync(`${root}/${rel}`, `${root}/${moved}`);
+    c.open(rel, text.replace('Moved', 'Moved2'));
+    c.change(MAIN, main + '\n// two\n');
+    await new Promise(r => setTimeout(r, 2500));
+    assert.equal(fs.existsSync(`${root}/${rel}`), false, 'the old path was recreated on disk');
+    assert.equal(fs.readFileSync(`${root}/${moved}`, 'utf8'), text, 'the moved file was changed');
+    c.change(MAIN, main);
+    fs.rmSync(`${root}/${moved}`);
+});

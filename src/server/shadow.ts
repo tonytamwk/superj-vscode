@@ -78,7 +78,6 @@ function sync(src: string, dst: string, overlays: Map<string, string>, depth: nu
         } else {
             const text = overlays.get(s);
             if (text !== undefined) {
-                if (lstat(d)?.isSymbolicLink()) fs.rmSync(d);
                 writeIfChanged(d, text);
             } else {
                 ensureLink(s, d);
@@ -113,8 +112,17 @@ function ensureLink(target: string, link: string) {
     fs.symlinkSync(target, link);
 }
 
+/**
+ * Write an editor buffer into the mirror. Never through a symlink: mirror links point at the
+ * user's real files, and writing through one (even a dangling one, left by a file renamed
+ * since) would save the buffer to disk, or recreate a file the user just moved.
+ */
 function writeIfChanged(p: string, text: string) {
-    try { if (fs.readFileSync(p, 'utf8') === text) return; } catch { /* write */ }
+    const cur = lstat(p);
+    if (cur?.isSymbolicLink()) fs.rmSync(p, { force: true });
+    else {
+        try { if (fs.readFileSync(p, 'utf8') === text) return; } catch { /* write */ }
+    }
     fs.writeFileSync(p, text);
 }
 
