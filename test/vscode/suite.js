@@ -172,6 +172,14 @@ test('quick fix from a compiler error: implement missing methods', async () => {
     await waitFor(() => !vscode.languages.getDiagnostics(doc.uri).some(d => /must implement/.test(d.message)), 60000);
 }, { skip: !hasSuperj && 'superj not on PATH' });
 
+test('in SuperJ files, suggestions stay closed inside snippet placeholders so Tab moves on', async () => {
+    const { doc } = await open('app/src/app/Main.sj');
+    const sj = vscode.workspace.getConfiguration('editor', doc).get('suggest.snippetsPreventQuickSuggestions');
+    const other = vscode.workspace.getConfiguration('editor', { languageId: 'plaintext' }).get('suggest.snippetsPreventQuickSuggestions');
+    assert.equal(sj, true);
+    assert.equal(other, false, 'other languages keep VS Code\'s default');
+});
+
 // --- Tests below move and rename files ---------------------------------------------------------
 
 test('moving a file updates its package and the imports that need it', async () => {

@@ -331,6 +331,11 @@
           "markdownDescription": "Show reference counts above types and methods, and implementation counts above interfaces and abstract methods. VS Code's `editor.codeLens` also applies."
         }
       }
+    },
+    "configurationDefaults": {
+      "[superj]": {
+        "editor.suggest.snippetsPreventQuickSuggestions": true
+      }
     }
   },
   "scripts": {

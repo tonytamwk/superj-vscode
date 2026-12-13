@@ -57,6 +57,8 @@ It reads the `superj` configuration section (`sjHome`, `superjPath`, `checkOnSav
 | `superj.codeLens.references` | `true` | reference and implementation counts above declarations |
 | `superj.runArgs` | `[]` | program arguments for Run/Debug |
 
+For SuperJ files the extension also sets `editor.suggest.snippetsPreventQuickSuggestions` to `true`, so Tab moves between snippet placeholders instead of accepting a suggestion (Ctrl+Space still opens suggestions there). Override it under `"[superj]"` in your settings.
+
 ## How runs work
 
 * **Inside a Build.sj project**: Run is `superj run [--main=<class>]`; Debug builds with `superj build [--main=<class>]` and launches `target/debug/<name>` under LLDB; tests run `superj test --file-filter <file> [--case-filter <case>]`.
