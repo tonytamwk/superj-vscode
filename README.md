@@ -28,7 +28,7 @@ npm install && npm run compile
 node out/server.js --stdio
 ```
 
-It reads the `superj` configuration section (`sjHome`, `superjPath`, `checkOnSave`, `checkArgs`) through `workspace/configuration`, or from `initializationOptions` when the client cannot serve configuration. It indexes the workspace folders, the SDK stubs under `$SJ_HOME/sdk/stubs`, and dependency sources after a Build.sj sync. It runs `superj check` when a file is saved, and on unsaved edits once typing pauses, and publishes the results. Besides standard LSP, it answers a few `superj/*` requests used by the extension (Build.sj sync, check now, test suites, type and file lookup), listed in `src/common/protocol.ts`. Other clients can ignore them.
+It reads the `superj` configuration section (`sjHome`, `superjPath`, `checkOnSave`, `checkOnType`, `checkOnTypeDelay`, `checkArgs`) through `workspace/configuration`, or from `initializationOptions` when the client cannot serve configuration. It indexes the workspace folders, the SDK stubs under `$SJ_HOME/sdk/stubs`, and dependency sources after a Build.sj sync. It runs `superj check` when a file is saved, and on unsaved edits once typing pauses, and publishes the results. Besides standard LSP, it answers a few `superj/*` requests used by the extension (Build.sj sync, check now, test suites, type and file lookup), listed in `src/common/protocol.ts`. Other clients can ignore them.
 
 ## Requirements
 
