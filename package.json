@@ -318,7 +318,8 @@
     "typecheck": "tsc --noEmit -p ./",
     "watch": "node esbuild.mjs --watch",
     "package": "vsce package --no-dependencies",
-    "vscode:prepublish": "npm run typecheck && node esbuild.mjs --production"
+    "vscode:prepublish": "npm run typecheck && node esbuild.mjs --production",
+    "test": "npm run compile && node --test test/*.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",

@@ -9,7 +9,8 @@ Language support for [SuperJ](https://superj.dev), a stripped-down Java dialect 
 | File type, syntax highlighter, commenter | `.sj` language, TextMate grammar (`arena`, `strict`, `local`, `struct`, `i128`/`i256`/`i512`, `cdouble`/`cfloat`, imaginary literals, `pure`/`noalloc`, `requires`/`ensures`/`invariant`, `// UNIT`), comment toggling, bracket matching, folding |
 | Structure view, breadcrumbs | Outline view, breadcrumbs, Go to Symbol in File / Workspace |
 | Completion (keywords, in-scope names, members by receiver type, imports, SDK) | Completion of locals, fields, members by inferred receiver type (chains, `this`, `super`, `new X()`, arrays), types from the workspace and the SDK with **auto-import**, `import` paths, annotations, plus snippets |
-| Go to declaration, find usages | Go to Definition, Hover (signature + `// doc:` comments), Find All References, highlight, Rename, Signature Help |
+| Go to declaration, find usages | Go to Definition, Go to Implementation, Go to Type Definition, Hover (signature + `// doc:` comments), Find All References, highlight, Rename, Signature Help |
+| Quick fixes, optimize imports | "Did you mean" fixes for misspelled classes, methods and variables, Add import / static import, Insert missing `;`, unused imports faded with Remove, **Organize Imports** |
 | Annotator / diagnostics | `superj check` on save (whole Build.sj project, or the single file) with errors and warnings in the editor and Problems panel; claim-layer errors (`E_CAP_DENIED`, `E_ARCH_DENIED`, `E_IMPURE`, …) are tagged |
 | Build.sj manifest annotator | `capabilities` / `architecture` validation (known capability names, key/value pairs, complete-or-absent architecture), dependency path checks, manifest-key and capability completion |
 | Sync Build.sj + re-sync banner | **SuperJ: Sync Build.sj** indexes dependency sources (`superj sources --format=json`); a prompt appears when Build.sj changes |
@@ -75,6 +76,8 @@ npm install
 npm run package      # compiles and produces superj-<version>.vsix
 code --install-extension superj-<version>.vsix
 ```
+
+`npm test` builds, then runs the language server tests (`test/`): an LSP client drives `out/server.js` over stdio against the projects in `test/fixtures`. Tests that run `superj check` are skipped when no SuperJ toolchain is installed.
 
 For development, open this folder in VS Code and press F5 (**Run SuperJ Extension**) to start an Extension Development Host. `npm run watch` rebuilds on change. To debug the language server, use **Attach to SuperJ Language Server** once the host is running (the server listens for an inspector on port 6009 in development).
 

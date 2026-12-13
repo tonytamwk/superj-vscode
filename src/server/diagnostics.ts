@@ -195,12 +195,55 @@ export class Checker {
             const l = lines[d.range.start.line];
             if (l === undefined) continue;
             const c = d.range.start.character;
+            d.data = classify(d.message);
             if (relocateParseError(d, lines)) continue;
+            if (placeOnName(d, l)) continue;
             const m = /^[A-Za-z_$][\w$]*|^"(?:[^"\\]|\\.)*"|^\S/.exec(l.slice(c));
             if (m) d.range = Range.create(d.range.start.line, c, d.range.start.line, c + m[0].length);
         }
         return diags;
     }
+}
+
+/** What a quick fix needs to know about a compiler diagnostic; carried in `Diagnostic.data`. */
+export type FixData =
+    | { kind: 'unresolvedClass'; name: string }
+    | { kind: 'unresolvedMethod'; name: string; owner?: string }
+    | { kind: 'unresolvedVariable'; name: string }
+    | { kind: 'missingToken'; token: string };
+
+export function classify(message: string): FixData | undefined {
+    let m = /^cannot find class '([\w$.]+)'/.exec(message);
+    if (m) return { kind: 'unresolvedClass', name: m[1] };
+    m = /^cannot find symbol: method '([\w$]+)' in '([\w$.]+)'/.exec(message);
+    if (m) return { kind: 'unresolvedMethod', name: m[1], owner: m[2] };
+    m = /^no method binding for '([\w$]+)'/.exec(message);
+    if (m) return { kind: 'unresolvedMethod', name: m[1] };
+    m = /^cannot find symbol: (?:variable|field) '([\w$]+)'/.exec(message);
+    if (m) return { kind: 'unresolvedVariable', name: m[1] };
+    m = /^Parse error: Expected '([^']+)' but found/i.exec(message);
+    if (m) return { kind: 'missingToken', token: m[1] };
+    return undefined;
+}
+
+/**
+ * For "cannot find …" errors the reported column is not always the name's (it can be the `(`
+ * after a method name, or the variable being declared): squiggle the quoted name on that line,
+ * the occurrence nearest the column.
+ */
+function placeOnName(d: Diagnostic, line: string): boolean {
+    const fix = d.data as FixData | undefined;
+    if (!fix || fix.kind === 'missingToken') return false;
+    const name = fix.name.split('.').pop()!;
+    const re = new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`, 'g');
+    const col = d.range.start.character;
+    let best: number | undefined;
+    for (let m; (m = re.exec(line));) {
+        if (best === undefined || Math.abs(m.index - col) < Math.abs(best - col)) best = m.index;
+    }
+    if (best === undefined) return false;
+    d.range = Range.create(d.range.start.line, best, d.range.start.line, best + name.length);
+    return true;
 }
 
 /**

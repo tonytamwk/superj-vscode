@@ -9,7 +9,7 @@ import {
 } from 'vscode-languageserver';
 import { CAPABILITY_NAMES, MANIFEST_KEYS, arrayField } from '../common/manifest';
 import {
-    allTypes, CONTEXTUAL_KEYWORDS, KEYWORDS, MemberDecl, memberAt, tokenize, TypeDecl, typeAt,
+    allTypes, CONTEXTUAL_KEYWORDS, KEYWORDS, MemberDecl, memberAt, stripGenerics, tokenize, TypeDecl, typeAt,
 } from '../common/scanner';
 import { isArray, lineAround, Resolver, Target } from './resolver';
 import { FileEntry, pathToUri, SymbolIndex, TypeEntry } from './workspace';
@@ -184,6 +184,52 @@ export class Features {
     references(file: FileEntry, offset: number, includeDeclaration: boolean): Location[] {
         const r = this.resolver.resolveAt(file, offset);
         return r ? this.findReferences(r.target, includeDeclaration) : [];
+    }
+
+    /**
+     * Go to Implementation: for a type, every type that extends or implements it (directly or
+     * not); for a method, its overrides in those types.
+     */
+    implementations(file: FileEntry, offset: number): Location[] {
+        const r = this.resolver.resolveAt(file, offset);
+        if (!r) return [];
+        const base = r.target.kind === 'type' ? r.target.entry : r.target.kind === 'member' ? r.target.owner : undefined;
+        if (!base) return [];
+        const subs = this.subtypes(base);
+        if (r.target.kind !== 'member') return subs.map(t => this.index.location(t.file, t.decl.nameStart, t.decl.name.length));
+        const m = r.target.member;
+        if (m.kind !== 'method') return [];
+        const sig = paramTypes(m.params);
+        const out: Location[] = [];
+        for (const t of subs) {
+            const o = t.decl.members.find(x => x.kind === 'method' && x.name === m.name && paramTypes(x.params) === sig);
+            if (o) out.push(this.index.location(t.file, o.nameStart, o.name.length));
+        }
+        return out;
+    }
+
+    /** Types that have `base` among their supertypes. */
+    private subtypes(base: TypeEntry): TypeEntry[] {
+        const q = base.decl.qualifiedName;
+        return this.index.allTypes().filter(t => t.decl.qualifiedName !== q && this.index.supertypes(t).some(s => s.decl.qualifiedName === q));
+    }
+
+    /** Go to Type Definition: the declaration of a variable's, field's or method's type. */
+    typeDefinition(file: FileEntry, offset: number): Location | undefined {
+        const r = this.resolver.resolveAt(file, offset);
+        if (!r) return undefined;
+        let entry: TypeEntry | undefined;
+        const elem = (t: string) => t.replace(/(\[[^\]]*\]|\.\.\.)+$/, '');
+        switch (r.target.kind) {
+            case 'type': entry = r.target.entry; break;
+            case 'local': entry = this.index.resolveType(elem(r.target.local.type), file.decls, typeAt(file.decls, offset)); break;
+            case 'member': {
+                const { member, owner } = r.target;
+                entry = member.kind === 'enumConstant' ? owner : this.index.resolveType(elem(member.type), owner.file.decls, owner.decl);
+                break;
+            }
+        }
+        return entry ? this.index.location(entry.file, entry.decl.nameStart, entry.decl.name.length) : undefined;
     }
 
     highlights(file: FileEntry, offset: number): DocumentHighlight[] {
@@ -508,7 +554,26 @@ function splitParams(s: string): string[] {
     return out;
 }
 
-function importInsertPosition(file: FileEntry): { pos: Position; prefix: string; suffix: string } {
+/** A parameter list's types only (`int a, String[] b` → `int,String[]`), for matching overrides. */
+export function paramTypes(params: string): string {
+    const out: string[] = [];
+    let depth = 0, cur = '';
+    const flush = () => {
+        const p = cur.trim().replace(/@\w+/g, '').replace(/\b(final|local)\b/g, '').trim();
+        if (p) out.push(stripGenerics(p.replace(/\s*[\w$]+\s*((\[\s*\])*)\s*$/, '$1')).replace(/\.\.\.$/, '[]'));
+        cur = '';
+    };
+    for (const ch of params) {
+        if (ch === '<') depth++;
+        if (ch === '>') depth--;
+        if (ch === ',' && depth === 0) { flush(); continue; }
+        cur += ch;
+    }
+    flush();
+    return out.join(',');
+}
+
+export function importInsertPosition(file: FileEntry): { pos: Position; prefix: string; suffix: string } {
     const imports = file.decls.imports;
     if (imports.length) {
         const line = file.doc.positionAt(imports[imports.length - 1].end).line;

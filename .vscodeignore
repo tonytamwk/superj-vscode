@@ -8,3 +8,4 @@ tsconfig.json
 *.vsix
 .github/**
 esbuild.mjs
+test/**
