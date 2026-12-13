@@ -13,7 +13,7 @@ function esc(s: string): string {
 }
 
 /** A value a stub can return for a type. */
-function defaultValue(type: string): string {
+export function defaultValue(type: string): string {
     if (['int', 'long', 'short', 'byte', 'char'].includes(type)) return '0';
     if (type === 'float') return '0.0f';
     if (type === 'double') return '0.0';
@@ -47,18 +47,9 @@ export class CompletionExtras {
         if (t.members.some(m => offset > m.start && offset < m.end) || t.types.some(x => offset > x.start && offset < x.end)) return [];
         const m = /^(\s*)((?:(?:public|protected|@Override)\s+)*)([A-Za-z_$][\w$]*)?$/.exec(line);
         if (!m) return [];
-        const entry = this.resolver.entryForDecl(file, t);
-        const own = new Set(t.members.filter(x => x.kind === 'method').map(x => `${x.name}(${paramKey(x.params)})`));
         const range = Range.create(file.doc.positionAt(offset - line.length + m[1].length), file.doc.positionAt(offset));
         const out: CompletionItem[] = [];
-        const done = new Set<string>();
-        for (const { member, owner } of this.index.membersOf(entry)) {
-            if (owner === entry || member.kind !== 'method' || member.isStatic) continue;
-            if (member.modifiers.some(x => x === 'private' || x === 'final')) continue;
-            const key = `${member.name}(${paramKey(member.params)})`;
-            if (own.has(key) || done.has(key)) continue;
-            done.add(key);
-            const implement = this.isAbstract(member, owner);
+        for (const { member, owner, implement } of overridable(this.index, this.resolver.entryForDecl(file, t))) {
             out.push({
                 label: member.name,
                 labelDetails: { detail: `(${member.params})`, description: `${implement ? 'implement' : 'override'} ${owner.decl.name}` },
@@ -67,22 +58,11 @@ export class CompletionExtras {
                 sortText: (implement ? '00' : '01') + member.name,
                 insertTextFormat: InsertTextFormat.Snippet,
                 insertTextMode: InsertTextMode.adjustIndentation,
-                textEdit: TextEdit.replace(range, this.stub(member)),
+                textEdit: TextEdit.replace(range, stub(member, { snippet: true })),
                 detail: `${implement ? 'Implement' : 'Override'} ${owner.decl.qualifiedName}.${member.name}`,
             });
         }
         return out;
-    }
-
-    private isAbstract(m: MemberDecl, owner: TypeEntry): boolean {
-        if (m.modifiers.includes('abstract')) return true;
-        return owner.decl.kind === 'interface' && !m.modifiers.includes('default') && m.bodyStart === undefined;
-    }
-
-    private stub(m: MemberDecl): string {
-        const vis = m.modifiers.includes('protected') ? 'protected' : 'public';
-        const body = m.type === 'void' ? '\t$0' : `\treturn \${0:${esc(defaultValue(m.type))}};`;
-        return `@Override\n${vis} ${esc(m.type)} ${esc(m.name)}(${esc(m.params)}) {\n${body}\n}`;
     }
 
     /** After `new`: each constructor of each constructible type, plus primitives for arrays. */
@@ -122,6 +102,42 @@ export class CompletionExtras {
         for (const p of PRIMITIVES) if (p !== 'void') out.push({ label: p, kind: CompletionItemKind.Keyword, sortText: '5' + p, detail: 'array' });
         return out;
     }
+}
+
+/** Inherited instance methods a type could override and has not, abstract ones flagged. */
+export function overridable(index: SymbolIndex, entry: TypeEntry): { member: MemberDecl; owner: TypeEntry; implement: boolean }[] {
+    const own = new Set(entry.decl.members.filter(x => x.kind === 'method').map(x => `${x.name}(${paramKey(x.params)})`));
+    const out: { member: MemberDecl; owner: TypeEntry; implement: boolean }[] = [];
+    const done = new Set<string>();
+    for (const { member, owner } of index.membersOf(entry)) {
+        if (owner === entry || member.kind !== 'method' || member.isStatic) continue;
+        if (member.modifiers.some(x => x === 'private' || x === 'final')) continue;
+        const key = `${member.name}(${paramKey(member.params)})`;
+        if (own.has(key) || done.has(key)) continue;
+        done.add(key);
+        out.push({ member, owner, implement: isAbstract(member, owner) });
+    }
+    return out;
+}
+
+function isAbstract(m: MemberDecl, owner: TypeEntry): boolean {
+    if (m.modifiers.includes('abstract')) return true;
+    return owner.decl.kind === 'interface' && !m.modifiers.includes('default') && m.bodyStart === undefined;
+}
+
+/**
+ * An `@Override` stub for `m`: a snippet (tab indent, caret placeholder) for completion, or
+ * plain text indented by `indent` for a code action.
+ */
+export function stub(m: MemberDecl, opts: { snippet: true } | { snippet: false; indent: string; unit: string }): string {
+    const vis = m.modifiers.includes('protected') ? 'protected' : 'public';
+    if (opts.snippet) {
+        const body = m.type === 'void' ? '\t$0' : `\treturn \${0:${esc(defaultValue(m.type))}};`;
+        return `@Override\n${vis} ${esc(m.type)} ${esc(m.name)}(${esc(m.params)}) {\n${body}\n}`;
+    }
+    const { indent: i, unit: u } = opts;
+    const body = m.type === 'void' ? '' : `${i}${u}return ${defaultValue(m.type)};\n`;
+    return `${i}@Override\n${i}${vis} ${m.type} ${m.name}(${m.params}) {\n${body}${i}}\n`;
 }
 
 /** A nested type is usable by simple name inside its outer types. */

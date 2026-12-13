@@ -210,7 +210,8 @@ export type FixData =
     | { kind: 'unresolvedClass'; name: string }
     | { kind: 'unresolvedMethod'; name: string; owner?: string }
     | { kind: 'unresolvedVariable'; name: string }
-    | { kind: 'missingToken'; token: string };
+    | { kind: 'missingToken'; token: string }
+    | { kind: 'missingMethods'; type: string; name: string };
 
 export function classify(message: string): FixData | undefined {
     let m = /^cannot find class '([\w$.]+)'/.exec(message);
@@ -221,6 +222,8 @@ export function classify(message: string): FixData | undefined {
     if (m) return { kind: 'unresolvedMethod', name: m[1] };
     m = /^cannot find symbol: (?:variable|field) '([\w$]+)'/.exec(message);
     if (m) return { kind: 'unresolvedVariable', name: m[1] };
+    m = /^class '([\w$]+)' must implement the abstract method '([\w$]+)'/.exec(message);
+    if (m) return { kind: 'missingMethods', type: m[1], name: m[2] };
     m = /^Parse error: Expected '([^']+)' but found/i.exec(message);
     if (m) return { kind: 'missingToken', token: m[1] };
     return undefined;
@@ -233,7 +236,7 @@ export function classify(message: string): FixData | undefined {
  */
 function placeOnName(d: Diagnostic, line: string): boolean {
     const fix = d.data as FixData | undefined;
-    if (!fix || fix.kind === 'missingToken') return false;
+    if (!fix || fix.kind === 'missingToken' || fix.kind === 'missingMethods') return false;
     const name = fix.name.split('.').pop()!;
     const re = new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`, 'g');
     const col = d.range.start.character;

@@ -20,6 +20,7 @@ function currentSettings(): ServerSettings {
         checkOnTypeDelay: c.get<number>('checkOnTypeDelay', 500),
         checkArgs: c.get<string[]>('checkArgs', []),
         inlayHints: { parameterNames: c.get<'none' | 'literals' | 'all'>('inlayHints.parameterNames', 'literals') },
+        codeLens: { references: c.get<boolean>('codeLens.references', true) },
     };
 }
 

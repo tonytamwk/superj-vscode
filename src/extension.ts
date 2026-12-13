@@ -70,6 +70,12 @@ export async function activate(ctx: vscode.ExtensionContext) {
         }),
         vscode.commands.registerCommand('superj.newFile', (uri?: vscode.Uri) => newSuperJFile(uri)),
         vscode.commands.registerCommand('superj.showOutput', () => output.show()),
+        // Reference-count lenses: the server sends plain LSP JSON, the peek view wants vscode types.
+        vscode.commands.registerCommand('superj.showReferences', (uri: string, pos: { line: number; character: number }, locs: { uri: string; range: { start: { line: number; character: number }; end: { line: number; character: number } } }[]) => {
+            const p = (x: { line: number; character: number }) => new vscode.Position(x.line, x.character);
+            return vscode.commands.executeCommand('editor.action.showReferences', vscode.Uri.parse(uri), p(pos),
+                locs.map(l => new vscode.Location(vscode.Uri.parse(l.uri), new vscode.Range(p(l.range.start), p(l.range.end)))));
+        }),
     );
 
     await server.started.catch(e => output.appendLine(`[client] the SuperJ language server did not start: ${e}`));

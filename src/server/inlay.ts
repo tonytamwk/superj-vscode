@@ -108,7 +108,7 @@ export class InlayHints {
 }
 
 /** The arguments of the call whose `(` is at index `open`, as [first, last] token indexes. */
-function splitArgs(toks: Token[], open: number): [number, number][] | undefined {
+export function splitArgs(toks: Token[], open: number): [number, number][] | undefined {
     const out: [number, number][] = [];
     let depth = 0, start = open + 1;
     for (let k = open + 1; k < toks.length; k++) {

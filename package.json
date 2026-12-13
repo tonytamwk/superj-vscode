@@ -324,6 +324,11 @@
             "Hints for every argument, unless it already names the parameter."
           ],
           "markdownDescription": "Show parameter names at call sites as inlay hints. VS Code's `editor.inlayHints.enabled` also applies."
+        },
+        "superj.codeLens.references": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show reference counts above types and methods, and implementation counts above interfaces and abstract methods. VS Code's `editor.codeLens` also applies."
         }
       }
     }
@@ -334,7 +339,8 @@
     "watch": "node esbuild.mjs --watch",
     "package": "vsce package --no-dependencies",
     "vscode:prepublish": "npm run typecheck && node esbuild.mjs --production",
-    "test": "npm run compile && node --test test/*.test.mjs"
+    "test": "npm run compile && node --test test/*.test.mjs",
+    "test:vscode": "npm run compile && node test/vscode/run.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
