@@ -19,6 +19,7 @@ function currentSettings(): ServerSettings {
         checkOnType: c.get<boolean>('checkOnType', true),
         checkOnTypeDelay: c.get<number>('checkOnTypeDelay', 500),
         checkArgs: c.get<string[]>('checkArgs', []),
+        inlayHints: { parameterNames: c.get<'none' | 'literals' | 'all'>('inlayHints.parameterNames', 'literals') },
     };
 }
 

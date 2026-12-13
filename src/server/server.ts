@@ -18,6 +18,8 @@ import { allTypes } from '../common/scanner';
 import { resolveToolchain, sdkStubsDir, sjHomeFailureMessage, Toolchain } from '../common/toolchain';
 import { CodeActions, unusedImportDiagnostics } from './actions';
 import { annotate, Checker, DiagnosticsHub, manifestDiagnostics } from './diagnostics';
+import { InlayHints } from './inlay';
+import { LEGEND, SemanticTokensProvider } from './semantic';
 import { disposeShadows } from './shadow';
 import { Features, manifestCompletion, RenameError } from './features';
 import { canonicalUri, FileEntry, isBuildFile, SymbolIndex, uriToPath } from './workspace';
@@ -25,7 +27,15 @@ import { canonicalUri, FileEntry, isBuildFile, SymbolIndex, uriToPath } from './
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
 
-const DEFAULTS: ServerSettings = { sjHome: '', superjPath: '', checkOnSave: true, checkOnType: true, checkOnTypeDelay: 500, checkArgs: [] };
+const DEFAULTS: ServerSettings = {
+    sjHome: '', superjPath: '', checkOnSave: true, checkOnType: true, checkOnTypeDelay: 500, checkArgs: [],
+    inlayHints: { parameterNames: 'literals' },
+};
+
+/** Settings from the client, over the defaults (nested objects merged too). */
+function withDefaults(s: Partial<ServerSettings> | null | undefined): ServerSettings {
+    return { ...DEFAULTS, ...(s ?? {}), inlayHints: { ...DEFAULTS.inlayHints, ...(s?.inlayHints ?? {}) } };
+}
 let settings: ServerSettings = { ...DEFAULTS };
 let toolchain: Toolchain | undefined;
 let workspaceRoots: string[] = [];
@@ -33,6 +43,8 @@ let canPullConfig = false;
 let canWatchFiles = false;
 let canWorkspaceFolders = false;
 let canProgress = false;
+let canRefreshSemantic = false;
+let canRefreshInlay = false;
 let warnedNoToolchain = false;
 
 const log = (msg: string) => connection.console.log(msg);
@@ -55,6 +67,9 @@ function indexChanged() {
     changeTimer = setTimeout(() => {
         changeTimer = undefined;
         void connection.sendNotification(IndexChangedNotification);
+        // Another file's change can change what a name here is.
+        if (canRefreshSemantic) void connection.languages.semanticTokens.refresh();
+        if (canRefreshInlay) void connection.languages.inlayHint.refresh();
         for (const d of documents.all()) if (isBuildFile(d.uri)) validateManifestDoc(d);
     }, 300);
 }
@@ -62,6 +77,8 @@ function indexChanged() {
 const index = new SymbolIndex(() => workspaceRoots, tc, () => sdkStubsDir(tc()), openText, indexChanged, log);
 const features = new Features(index);
 const actions = new CodeActions(index, features.resolver);
+const semantic = new SemanticTokensProvider(index, features.resolver);
+const inlay = new InlayHints(index, features.resolver);
 const hub = new DiagnosticsHub(connection);
 const checker = new Checker(hub, tc, () => settings.checkArgs, openText,
     () => documents.all().filter(d => d.uri.startsWith('file:')).map(d => ({ fsPath: uriToPath(d.uri), text: d.getText() })), log);
@@ -114,7 +131,7 @@ function validateManifestDoc(d: TextDocument) {
 async function loadSettings() {
     if (canPullConfig) {
         const s = await connection.workspace.getConfiguration('superj') as Partial<ServerSettings> | null;
-        settings = { ...DEFAULTS, ...(s ?? {}) };
+        settings = withDefaults(s);
     }
     toolchain = undefined;
 }
@@ -128,8 +145,10 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
     canWatchFiles = !!caps.workspace?.didChangeWatchedFiles?.dynamicRegistration;
     canWorkspaceFolders = !!caps.workspace?.workspaceFolders;
     canProgress = !!caps.window?.workDoneProgress;
+    canRefreshSemantic = !!caps.workspace?.semanticTokens?.refreshSupport;
+    canRefreshInlay = !!caps.workspace?.inlayHint?.refreshSupport;
     const init = params.initializationOptions as Partial<ServerSettings> | undefined;
-    settings = { ...DEFAULTS, ...(init ?? {}) };
+    settings = withDefaults(init);
     workspaceRoots = params.workspaceFolders?.map(f => uriToPath(f.uri))
         ?? (params.rootUri ? [uriToPath(params.rootUri)] : params.rootPath ? [params.rootPath] : []);
 
@@ -149,6 +168,8 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
             workspaceSymbolProvider: true,
             renameProvider: { prepareProvider: true },
             codeLensProvider: { resolveProvider: false },
+            semanticTokensProvider: { legend: LEGEND, full: true, range: true },
+            inlayHintProvider: { resolveProvider: false },
             workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
         },
         serverInfo: { name: 'superj-language-server', version: '1.1.0' },
@@ -178,9 +199,10 @@ connection.onDidChangeConfiguration(async change => {
     const before = JSON.stringify([settings.sjHome, settings.superjPath]);
     if (canPullConfig) await loadSettings();
     else {
-        settings = { ...DEFAULTS, ...((change.settings as { superj?: Partial<ServerSettings> })?.superj ?? {}) };
+        settings = withDefaults((change.settings as { superj?: Partial<ServerSettings> })?.superj);
         toolchain = undefined;
     }
+    if (canRefreshInlay) void connection.languages.inlayHint.refresh();
     if (JSON.stringify([settings.sjHome, settings.superjPath]) !== before) {
         warnedNoToolchain = false;
         void reindex();
@@ -275,6 +297,21 @@ connection.onImplementation(p => {
 connection.onTypeDefinition(p => {
     const f = fileAt(p.textDocument.uri);
     return f ? features.typeDefinition(f, f.doc.offsetAt(p.position)) : undefined;
+});
+
+connection.languages.semanticTokens.on(p => {
+    const f = fileAt(p.textDocument.uri);
+    return f && !isBuildFile(p.textDocument.uri) ? semantic.tokens(f) : { data: [] };
+});
+
+connection.languages.semanticTokens.onRange(p => {
+    const f = fileAt(p.textDocument.uri);
+    return f && !isBuildFile(p.textDocument.uri) ? semantic.tokens(f, p.range) : { data: [] };
+});
+
+connection.languages.inlayHint.on(p => {
+    const f = fileAt(p.textDocument.uri);
+    return f && !isBuildFile(p.textDocument.uri) ? inlay.hints(f, p.range, settings.inlayHints.parameterNames) : [];
 });
 
 connection.onCodeAction(p => {

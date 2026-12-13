@@ -3,7 +3,8 @@
 
 import { Location } from 'vscode-languageserver';
 import {
-    allTypes, LocalVar, MemberDecl, memberAt, PRIMITIVES, scanLocals, stripGenerics, Token, tokenize, TypeDecl, typeAt,
+    allTypes, LocalScope, LocalVar, MemberDecl, memberAt, PRIMITIVES, scanLocalScopes, stripGenerics, Token, tokenize, TypeDecl,
+    typeAt, visibleLocals,
 } from '../common/scanner';
 import { FileEntry, SymbolIndex, TypeEntry } from './workspace';
 
@@ -50,7 +51,28 @@ export function lineAround(text: string, offset: number): { start: number; text:
 }
 
 export class Resolver {
+    /** Per-method local scopes, kept only during `cached()`. */
+    private scopeMemo?: Map<string, LocalScope[]>;
+
     constructor(private index: SymbolIndex) { }
+
+    /** Run `fn` reusing each method's local scopes: for passes that resolve many names in one file. */
+    cached<T>(fn: () => T): T {
+        if (this.scopeMemo) return fn();
+        this.scopeMemo = new Map();
+        try { return fn(); } finally { this.scopeMemo = undefined; }
+    }
+
+    /** All parameters and locals of a method, with their scope ends. */
+    scopes(file: FileEntry, m: MemberDecl): LocalScope[] {
+        const key = `${file.uri}#${m.start}`;
+        let s = this.scopeMemo?.get(key);
+        if (!s) {
+            s = scanLocalScopes(file.text, m);
+            this.scopeMemo?.set(key, s);
+        }
+        return s;
+    }
 
     private typeEntry(text: string, file: FileEntry, from?: TypeDecl): TypeEntry | undefined {
         if (PRIMITIVES.has(text) || isArray(text)) return undefined;
@@ -69,7 +91,7 @@ export class Resolver {
     locals(file: FileEntry, offset: number): LocalVar[] {
         const m = memberAt(file.decls, offset);
         if (!m || (m.member.kind !== 'method' && m.member.kind !== 'constructor')) return [];
-        return scanLocals(file.text, m.member, offset);
+        return visibleLocals(this.scopes(file, m.member), offset);
     }
 
     /** A member visible unqualified at `offset`: the current type, its supertypes, then enclosing types. */

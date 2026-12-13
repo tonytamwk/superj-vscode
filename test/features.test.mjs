@@ -148,3 +148,78 @@ test('Build.sj validation and completion', async () => {
     });
     assert.ok(items.map(i => i.label).includes('fs.read'));
 });
+
+// ---------------------------------------------------------------------------------------------
+// Semantic tokens and inlay hints
+
+const LEGEND_TYPES = ['namespace', 'class', 'interface', 'enum', 'struct', 'typeParameter', 'parameter', 'variable', 'property', 'enumMember', 'method'];
+const LEGEND_MODS = ['declaration', 'static', 'readonly', 'defaultLibrary'];
+
+/** Decode semantic tokens into `text → type[.mod…]`, in order. */
+function decode(text, data) {
+    const lines = text.split('\n');
+    const out = [];
+    let line = 0, ch = 0;
+    for (let i = 0; i < data.length; i += 5) {
+        line += data[i];
+        ch = data[i] ? data[i + 1] : ch + data[i + 1];
+        const mods = LEGEND_MODS.filter((_, b) => data[i + 4] & (1 << b));
+        out.push([lines[line].substr(ch, data[i + 2]), [LEGEND_TYPES[data[i + 3]], ...mods].join('.')]);
+    }
+    return out;
+}
+
+test('semantic tokens classify types, members, locals and packages', async () => {
+    const r = await c.request('textDocument/semanticTokens/full', { textDocument: { uri: c.uri(MAIN) } });
+    const toks = decode(main, r.data);
+    const first = name => toks.find(([t]) => t === name)?.[1];
+    assert.equal(first('lib'), 'namespace');               // import lib.Util
+    assert.equal(first('Util'), 'class');
+    assert.equal(first('Main'), 'class.declaration');
+    assert.equal(first('main'), 'method.declaration.static');
+    assert.equal(first('args'), 'parameter.declaration');
+    assert.equal(first('Point'), 'class');
+    assert.equal(first('p'), 'variable.declaration');
+    assert.equal(first('dist2'), 'method');
+    assert.equal(first('twice'), 'method.static');
+    assert.equal(first('Shape'), 'interface');
+    assert.equal(first('System'), 'class.defaultLibrary');
+    // Later uses of a local are not declarations.
+    assert.deepEqual(toks.filter(([t]) => t === 'd').map(x => x[1]), ['variable.declaration', 'variable']);
+});
+
+test('semantic tokens: fields, enum constants and type parameters', async () => {
+    const rel = 'app/src/app/Box.sj';
+    const text = 'package app;\n\npublic class Box<T> {\n    enum Color { RED, GREEN }\n    static final int MAX = 3;\n    T item;\n    Color c = Color.RED;\n    T get(int i) { int j = i + MAX; return item; }\n}\n';
+    c.open(rel, text);
+    const r = await c.request('textDocument/semanticTokens/full', { textDocument: { uri: c.uri(rel) } });
+    const toks = decode(text, r.data);
+    const all = name => toks.filter(([t]) => t === name).map(x => x[1]);
+    assert.deepEqual(all('T'), ['typeParameter', 'typeParameter', 'typeParameter']);
+    assert.deepEqual(all('RED'), ['enumMember.declaration.static.readonly', 'enumMember.static.readonly']);
+    assert.deepEqual(all('MAX'), ['property.declaration.static.readonly', 'property.static.readonly']);
+    assert.deepEqual(all('item'), ['property.declaration', 'property']);
+    assert.deepEqual(all('Color'), ['enum.declaration', 'enum', 'enum']);
+    assert.deepEqual(all('i'), ['parameter.declaration', 'parameter']);
+});
+
+test('inlay hints: parameter names for literal arguments', async () => {
+    const lines = main.split('\n').length;
+    const hints = await c.request('textDocument/inlayHint', {
+        textDocument: { uri: c.uri(MAIN) }, range: { start: { line: 0, character: 0 }, end: { line: lines, character: 0 } },
+    });
+    const shown = hints.map(h => `${main.split('\n')[h.position.line].slice(h.position.character).match(/^[\w.]+/)[0]}=${h.label}`);
+    // new Point(1, 2) twice, new Circle(2.0); `p.dist2(q)` and `Util.twice(d)` pass variables.
+    assert.deepEqual(shown, ['1=x:', '2=y:', '3=x:', '4=y:', '2.0=r:']);
+});
+
+test('local scopes: a block\'s locals are not visible after it', async () => {
+    const rel = 'app/src/app/Scopes.sj';
+    const text = 'package app;\nclass Scopes {\n    void f(int a) {\n        for (int i = 0; i < 3; i++) { int inner = i; }\n        int after = a;\n        \n    }\n}\n';
+    c.open(rel, text);
+    const r = await c.request('textDocument/completion', {
+        textDocument: { uri: c.uri(rel) }, position: pos(text, '        \n', 8), context: { triggerKind: 1 },
+    });
+    const vars = (r.items ?? r).filter(i => i.kind === 6).map(i => i.label).sort();
+    assert.deepEqual(vars, ['a', 'after']);
+});
