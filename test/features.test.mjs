@@ -88,7 +88,7 @@ test('go to type definition', async () => {
 });
 
 test('Run / Debug CodeLens on main', async () => {
-    const lenses = await c.request('textDocument/codeLens', { textDocument: { uri: c.uri(MAIN) } });
+    const lenses = (await c.request('textDocument/codeLens', { textDocument: { uri: c.uri(MAIN) } })).filter(l => l.command);
     assert.deepEqual(lenses.map(l => l.command.command), ['superj.run', 'superj.debug']);
     assert.equal(lenses[0].command.arguments[1], 'app.Main');
 });
@@ -406,4 +406,101 @@ test('Build.sj links dependencies, entry and git repositories', async () => {
         'lib -> lib/Build.sj',
     ]);
     c.change(rel, orig);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Reference and implementation counts (CodeLens)
+
+test('count lenses: references and implementations, resolved on demand', async () => {
+    const rel = 'app/src/app/Shape.sj';
+    const lenses = await c.request('textDocument/codeLens', { textDocument: { uri: c.uri(rel) } });
+    const counts = lenses.filter(l => !l.command);
+    assert.equal(counts.length, 4);  // Shape: references + implementations; area(): the same
+    const titles = [];
+    for (const l of counts) {
+        const r = await c.request('codeLens/resolve', l);
+        titles.push(`${r.range.start.line + 1}:${r.command.title}`);
+        if (r.command.command) assert.equal(r.command.command, 'superj.showReferences');
+    }
+    // Shape: Main's `Shape s` and the implements clauses of Circle, plus Square and Square2 that
+    // earlier tests opened; area(): Main's s.area(), implemented by Circle and Square2.
+    assert.deepEqual(titles, ['4:4 references', '4:3 implementations', '5:1 reference', '5:2 implementations']);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Folding
+
+test('folding: blocks, imports and comments', async () => {
+    const rel = 'app/src/app/Fold.sj';
+    const text = [
+        'package app;', '', 'import lib.Util;', 'import sj.util.ArrayList;', '', '/*', ' * Header.', ' */',
+        'class Fold {', '    // one', '    // two', '    void f() {', '        int x = 1;', '        String s = "{";', '    }',
+        '    // region helpers', '    void g() { }', '    // endregion', '}', '',
+    ].join('\n');
+    c.open(rel, text);
+    const r = await c.request('textDocument/foldingRange', { textDocument: { uri: c.uri(rel) } });
+    const shown = r.map(f => `${f.kind ?? 'block'} ${f.startLine + 1}-${f.endLine + 1}`).sort();
+    assert.deepEqual(shown, ['block 12-14', 'block 9-18', 'comment 10-11', 'comment 6-8', 'imports 3-4', 'region 16-18']);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Quick fixes that create code (diagnostics as the compiler reports them)
+
+async function quickFixes(rel, text, diag) {
+    c.open(rel, text);
+    const d = { range: { start: pos(text, diag.at, diag.delta ?? 0), end: pos(text, diag.at, (diag.delta ?? 0) + diag.len) }, message: diag.message, severity: 1, source: 'superj', data: diag.data };
+    return c.request('textDocument/codeAction', { textDocument: { uri: c.uri(rel) }, range: d.range, context: { diagnostics: [d], only: ['quickfix'] } });
+}
+
+test('quick fix: implement missing methods', async () => {
+    const rel = 'app/src/app/Sq.sj';
+    const text = 'package app;\n\npublic class Sq implements Shape {\n}\n';
+    const acts = await quickFixes(rel, text, { at: 'class Sq', len: 5, message: "class 'Sq' must implement the abstract method 'area'", data: { kind: 'missingMethods', type: 'Sq', name: 'area' } });
+    const a = acts.find(x => x.title === "Implement 'area'");
+    assert.ok(a, acts.map(x => x.title).join());
+    assert.equal(applyEdits(text, a.edit.changes[c.uri(rel)]), 'package app;\n\npublic class Sq implements Shape {\n    @Override\n    public double area() {\n        return 0.0;\n    }\n}\n');
+});
+
+test('quick fix: create method from a call, with inferred types', async () => {
+    const rel = 'app/src/app/Calls.sj';
+    const text = 'package app;\n\nclass Calls {\n    static void run(Point p) {\n        double r = scale(p, 2, "x");\n        log(r > 1.0);\n    }\n}\n';
+    const one = await quickFixes(rel, text, { at: 'scale(', len: 5, message: "no method binding for 'scale'", data: { kind: 'unresolvedMethod', name: 'scale' } });
+    const a = one.find(x => x.title.startsWith('Create method'));
+    assert.equal(a.title, "Create method 'scale(Point p, int arg1, String arg2)'");
+    assert.match(applyEdits(text, a.edit.changes[c.uri(rel)]), /\n    }\n\n    private static double scale\(Point p, int arg1, String arg2\) \{\n        return 0\.0;\n    }\n}\n$/);
+    const two = await quickFixes(rel, text, { at: 'log(', len: 3, message: "no method binding for 'log'", data: { kind: 'unresolvedMethod', name: 'log' } });
+    assert.equal(two.find(x => x.title.startsWith('Create method')).title, "Create method 'log(boolean arg0)'");
+    assert.match(applyEdits(text, two.find(x => x.title.startsWith('Create method')).edit.changes[c.uri(rel)]), /private static void log\(boolean arg0\) \{\n    }/);
+});
+
+test('quick fix: create method in another class', async () => {
+    const rel = 'app/src/app/Calls2.sj';
+    const text = 'package app;\n\nclass Calls2 {\n    void run(Point p) {\n        int n = p.norm();\n    }\n}\n';
+    const acts = await quickFixes(rel, text, { at: 'norm(', len: 4, message: "cannot find symbol: method 'norm' in 'Point'", data: { kind: 'unresolvedMethod', name: 'norm', owner: 'Point' } });
+    const a = acts.find(x => x.title.startsWith('Create method'));
+    assert.equal(a.title, "Create method 'norm()' in 'Point'");
+    const pointUri = c.uri('app/src/app/Point.sj');
+    const point = fs.readFileSync(path.join(root, 'app/src/app/Point.sj'), 'utf8');
+    assert.match(applyEdits(point, a.edit.changes[pointUri]), /\n\n    public int norm\(\) \{\n        return 0;\n    }\n}\n$/);
+});
+
+test('quick fix: create local variable or field', async () => {
+    const rel = 'app/src/app/Vars.sj';
+    const text = 'package app;\n\nclass Vars {\n    int k;\n\n    void run() {\n        String s = label;\n    }\n}\n';
+    const acts = await quickFixes(rel, text, { at: 'label', len: 5, message: "cannot find symbol: variable 'label'", data: { kind: 'unresolvedVariable', name: 'label' } });
+    const local = acts.find(x => x.title === "Create local variable 'label'");
+    assert.equal(applyEdits(text, local.edit.changes[c.uri(rel)]), text.replace('        String s = label;', '        String label = null;\n        String s = label;'));
+    const field = acts.find(x => x.title === "Create field 'label'");
+    assert.equal(applyEdits(text, field.edit.changes[c.uri(rel)]), text.replace('    int k;\n', '    int k;\n    private String label;\n'));
+});
+
+test('quick fix: create class with the constructor a new expression needs', async () => {
+    const rel = 'app/src/app/Uses.sj';
+    const text = 'package app;\n\nclass Uses {\n    void run() {\n        Gadget g = new Gadget(3, "a");\n    }\n}\n';
+    const acts = await quickFixes(rel, text, { at: 'Gadget g', len: 6, message: "cannot find class 'Gadget'", data: { kind: 'unresolvedClass', name: 'Gadget' } });
+    const a = acts.find(x => x.title === "Create class 'Gadget'");
+    const [create, edit] = a.edit.documentChanges;
+    assert.equal(create.kind, 'create');
+    assert.equal(create.uri, c.uri('app/src/app/Gadget.sj'));
+    assert.equal(edit.edits[0].newText, 'package app;\n\npublic class Gadget {\n    public Gadget(int arg0, String arg1) {\n    }\n}\n');
 });

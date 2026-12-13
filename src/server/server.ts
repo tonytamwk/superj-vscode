@@ -4,7 +4,7 @@
 
 import * as path from 'path';
 import {
-    CodeActionKind, CodeLens, CompletionItem, CompletionList, createConnection, DidChangeConfigurationNotification,
+    CodeActionKind, CodeLens, CodeLensRefreshRequest, CompletionItem, CompletionList, createConnection, DidChangeConfigurationNotification,
     DidChangeWatchedFilesNotification, FileChangeType, InitializeParams, InitializeResult, ProposedFeatures,
     ResponseError, TextDocuments, TextDocumentSyncKind, WatchKind,
 } from 'vscode-languageserver/node';
@@ -18,6 +18,7 @@ import { allTypes } from '../common/scanner';
 import { resolveToolchain, sdkStubsDir, sjHomeFailureMessage, Toolchain } from '../common/toolchain';
 import { CodeActions, unusedImportDiagnostics } from './actions';
 import { annotate, Checker, DiagnosticsHub, manifestDiagnostics } from './diagnostics';
+import { foldingRanges } from './folding';
 import { Hierarchy } from './hierarchy';
 import { InlayHints } from './inlay';
 import { manifestLinks } from './links';
@@ -33,11 +34,16 @@ const documents = new TextDocuments(TextDocument);
 const DEFAULTS: ServerSettings = {
     sjHome: '', superjPath: '', checkOnSave: true, checkOnType: true, checkOnTypeDelay: 500, checkArgs: [],
     inlayHints: { parameterNames: 'literals' },
+    codeLens: { references: true },
 };
 
 /** Settings from the client, over the defaults (nested objects merged too). */
 function withDefaults(s: Partial<ServerSettings> | null | undefined): ServerSettings {
-    return { ...DEFAULTS, ...(s ?? {}), inlayHints: { ...DEFAULTS.inlayHints, ...(s?.inlayHints ?? {}) } };
+    return {
+        ...DEFAULTS, ...(s ?? {}),
+        inlayHints: { ...DEFAULTS.inlayHints, ...(s?.inlayHints ?? {}) },
+        codeLens: { ...DEFAULTS.codeLens, ...(s?.codeLens ?? {}) },
+    };
 }
 let settings: ServerSettings = { ...DEFAULTS };
 let toolchain: Toolchain | undefined;
@@ -50,6 +56,7 @@ let canRefreshSemantic = false;
 /** The client asks for workspace/willRenameFiles edits before renaming files. */
 let canWillRename = false;
 let canRefreshInlay = false;
+let canRefreshCodeLens = false;
 let warnedNoToolchain = false;
 
 const log = (msg: string) => connection.console.log(msg);
@@ -75,6 +82,8 @@ function indexChanged() {
         // Another file's change can change what a name here is.
         if (canRefreshSemantic) void connection.languages.semanticTokens.refresh();
         if (canRefreshInlay) void connection.languages.inlayHint.refresh();
+        // Counts change when any file does.
+        if (canRefreshCodeLens) void connection.sendRequest(CodeLensRefreshRequest.type);
         for (const d of documents.all()) if (isBuildFile(d.uri)) validateManifestDoc(d);
     }, 300);
 }
@@ -155,6 +164,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
     canRefreshSemantic = !!caps.workspace?.semanticTokens?.refreshSupport;
     canWillRename = !!caps.workspace?.fileOperations?.willRename;
     canRefreshInlay = !!caps.workspace?.inlayHint?.refreshSupport;
+    canRefreshCodeLens = !!caps.workspace?.codeLens?.refreshSupport;
     const init = params.initializationOptions as Partial<ServerSettings> | undefined;
     settings = withDefaults(init);
     workspaceRoots = params.workspaceFolders?.map(f => uriToPath(f.uri))
@@ -175,11 +185,12 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
             documentSymbolProvider: { label: 'SuperJ' },
             workspaceSymbolProvider: true,
             renameProvider: { prepareProvider: true },
-            codeLensProvider: { resolveProvider: false },
+            codeLensProvider: { resolveProvider: true },
             semanticTokensProvider: { legend: LEGEND, full: true, range: true },
             inlayHintProvider: { resolveProvider: false },
             callHierarchyProvider: true,
             documentLinkProvider: { resolveProvider: false },
+            foldingRangeProvider: true,
             typeHierarchyProvider: true,
             workspace: {
                 workspaceFolders: { supported: true, changeNotifications: true },
@@ -225,6 +236,7 @@ connection.onDidChangeConfiguration(async change => {
         toolchain = undefined;
     }
     if (canRefreshInlay) void connection.languages.inlayHint.refresh();
+    if (canRefreshCodeLens) void connection.sendRequest(CodeLensRefreshRequest.type);
     if (JSON.stringify([settings.sjHome, settings.superjPath]) !== before) {
         warnedNoToolchain = false;
         void reindex();
@@ -336,6 +348,11 @@ connection.languages.inlayHint.on(p => {
     return f && !isBuildFile(p.textDocument.uri) ? inlay.hints(f, p.range, settings.inlayHints.parameterNames) : [];
 });
 
+connection.onFoldingRanges(p => {
+    const f = fileAt(p.textDocument.uri);
+    return f ? foldingRanges(f) : [];
+});
+
 connection.onDocumentLinks(p => {
     const f = isBuildFile(p.textDocument.uri) ? fileAt(p.textDocument.uri) : undefined;
     return f ? manifestLinks(f, index) : [];
@@ -422,8 +439,10 @@ connection.onSignatureHelp(p => {
 connection.onCodeLens((p): CodeLens[] => {
     if (isBuildFile(p.textDocument.uri)) return [];
     const f = fileAt(p.textDocument.uri);
-    return f ? features.codeLenses(f) : [];
+    return f ? features.codeLenses(f, settings.codeLens.references) : [];
 });
+
+connection.onCodeLensResolve(lens => features.resolveCodeLens(lens));
 
 // ---------------------------------------------------------------------------------------------
 // SuperJ requests

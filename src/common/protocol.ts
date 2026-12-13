@@ -55,4 +55,8 @@ export interface ServerSettings {
         /** Parameter-name hints at call sites: none, only for literal arguments, or all. */
         parameterNames: 'none' | 'literals' | 'all';
     };
+    codeLens: {
+        /** Reference and implementation counts above types and methods. */
+        references: boolean;
+    };
 }

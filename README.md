@@ -13,7 +13,9 @@ Language support for [SuperJ](https://superj.dev), a stripped-down Java dialect 
 | Semantic highlighting, parameter hints | Semantic highlighting (types, interfaces, enums, structs, type parameters, fields, enum constants, parameters, locals, methods, packages; static, final and SDK modifiers) and parameter-name inlay hints at call sites |
 | File and folder moves | Renaming or moving a `.sj` file or folder (Explorer, drag and drop) updates the `package` line, imports and qualified names elsewhere, renames the type named after a renamed file, and adds the imports the move makes necessary |
 | Type and call hierarchy | **Show Type Hierarchy** (supertypes and subtypes) and **Show Call Hierarchy** (incoming and outgoing calls of methods and constructors) |
-| Quick fixes, optimize imports | "Did you mean" fixes for misspelled classes, methods and variables, Add import / static import, Insert missing `;`, unused imports faded with Remove, **Organize Imports** |
+| Quick fixes, optimize imports | "Did you mean" fixes for misspelled classes, methods and variables, Add import / static import, Insert missing `;`, unused imports faded with Remove, **Organize Imports**; **Implement missing methods**; **Create method / field / local variable / class** from an unresolved name, with parameter and return types taken from the use site |
+| Folding | Blocks, import runs, block comments, runs of `//` comments, and `// region` … `// endregion` |
+| Reference counts | "N references" above types and methods, "N implementations" above interfaces, abstract classes and abstract methods; click to peek (`superj.codeLens.references`) |
 | Annotator / diagnostics | `superj check` on save (whole Build.sj project, or the single file) with errors and warnings in the editor and Problems panel; claim-layer errors (`E_CAP_DENIED`, `E_ARCH_DENIED`, `E_IMPURE`, …) are tagged |
 | Build.sj manifest annotator | `capabilities` / `architecture` validation (known capability names, key/value pairs, complete-or-absent architecture), dependency path checks, manifest-key and capability completion; **links** from dependency paths and workspace members to their Build.sj, git dependencies to their repository, `entry` to the main class, `nativeSources`/`buildScript` to the file |
 | Sync Build.sj + re-sync banner | **SuperJ: Sync Build.sj** indexes dependency sources (`superj sources --format=json`); a prompt appears when Build.sj changes |
@@ -52,6 +54,7 @@ It reads the `superj` configuration section (`sjHome`, `superjPath`, `checkOnSav
 | `superj.checkOnTypeDelay` | `500` | milliseconds without typing before that check |
 | `superj.checkArgs` | `[]` | extra `superj check` flags, e.g. `--warn-alloc-in-loop` |
 | `superj.inlayHints.parameterNames` | `literals` | parameter-name hints: `none`, `literals`, `all` |
+| `superj.codeLens.references` | `true` | reference and implementation counts above declarations |
 | `superj.runArgs` | `[]` | program arguments for Run/Debug |
 
 ## How runs work
@@ -82,6 +85,8 @@ code --install-extension superj-<version>.vsix
 ```
 
 `npm test` builds, then runs the language server tests (`test/`): an LSP client drives `out/server.js` over stdio against the projects in `test/fixtures`. Tests that run `superj check` are skipped when no SuperJ toolchain is installed.
+
+`npm run test:vscode` runs `test/vscode/suite.js` inside a real VS Code window (the installed `code`, or `$VSCODE_BIN`, with a throwaway profile), against a fresh copy of the fixtures. It covers what the stdio tests cannot: how VS Code applies edits (file moves and renames, snippets, indentation) and the client-side commands. It needs a display. On failure it keeps the workspace and VS Code's logs and prints where.
 
 For development, open this folder in VS Code and press F5 (**Run SuperJ Extension**) to start an Extension Development Host. `npm run watch` rebuilds on change. To debug the language server, use **Attach to SuperJ Language Server** once the host is running (the server listens for an inspector on port 6009 in development).
 

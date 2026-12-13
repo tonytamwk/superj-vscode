@@ -6,6 +6,7 @@ import {
     CodeAction, CodeActionKind, CodeActionParams, Diagnostic, DiagnosticSeverity, DiagnosticTag, Range, TextEdit,
 } from 'vscode-languageserver';
 import { allTypes, ImportDecl, memberAt, tokenize, typeAt } from '../common/scanner';
+import { Creator } from './create';
 import { FixData } from './diagnostics';
 import { importInsertPosition } from './features';
 import { Resolver } from './resolver';
@@ -130,14 +131,22 @@ export function similar(name: string, candidates: Iterable<string>): string[] {
 // ---------------------------------------------------------------------------------------------
 
 export class CodeActions {
-    constructor(private index: SymbolIndex, private resolver: Resolver) { }
+    private creator: Creator;
+
+    constructor(private index: SymbolIndex, private resolver: Resolver) {
+        this.creator = new Creator(index, resolver);
+    }
 
     provide(file: FileEntry, params: CodeActionParams): CodeAction[] {
         const only = params.context.only;
         const wants = (kind: string) => !only || only.some(k => kind === k || kind.startsWith(k + '.'));
         const out: CodeAction[] = [];
         if (wants(CodeActionKind.QuickFix)) {
-            for (const d of params.context.diagnostics) out.push(...this.fixesFor(file, d));
+            const titles = new Set<string>();
+            for (const d of params.context.diagnostics) {
+                // One class missing several methods reports each: offer the fix once.
+                for (const a of this.fixesFor(file, d)) if (!titles.has(a.title)) { titles.add(a.title); out.push(a); }
+            }
         }
         if (only && wants(CodeActionKind.SourceOrganizeImports)) {
             const edits = organizeImports(file);
@@ -166,6 +175,8 @@ export class CodeActions {
             }
             case 'missingToken':
                 return [this.action(file, `Insert '${data.token}'`, [TextEdit.insert(d.range.end, data.token)], d, true)];
+            case 'missingMethods':
+                return this.creator.implementMissing(file, d);
             case 'unresolvedClass': {
                 const out: CodeAction[] = [];
                 const simple = data.name.split('.').pop()!;
@@ -179,6 +190,7 @@ export class CodeActions {
                 }
                 const names = [...this.index.allTypes().filter(t => !t.decl.outer).map(t => t.decl.name), ...allTypes(file.decls).map(t => t.name)];
                 for (const n of similar(simple, names)) out.push(this.action(file, `Change to '${n}'`, replace(n), d));
+                out.push(...this.creator.createType(file, d, data.name));
                 return out;
             }
             case 'unresolvedMethod': {
@@ -207,6 +219,7 @@ export class CodeActions {
                 }
                 for (const n of similar(data.name, names)) out.unshift(this.action(file, `Change to '${n}'`, replace(n), d));
                 if (out.length) out[0].isPreferred = true;
+                out.push(...this.creator.createMethod(file, d, data.name, data.owner));
                 return out;
             }
             case 'unresolvedVariable': {
@@ -221,6 +234,7 @@ export class CodeActions {
                 }
                 const out = similar(data.name, names).map(n => this.action(file, `Change to '${n}'`, replace(n), d));
                 if (out.length) out[0].isPreferred = true;
+                out.push(...this.creator.createVariable(file, d, data.name));
                 return out;
             }
         }

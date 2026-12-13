@@ -565,8 +565,26 @@ export class Features {
     // CodeLens: ▶ Run | Debug above each main (the run line marker). The commands are the
     // extension's; other editors can ignore them.
 
-    codeLenses(file: FileEntry): CodeLens[] {
+    /**
+     * Run/Debug above `main`, and (with `counts`) reference and implementation counts above
+     * types and methods. Counts are filled in by `resolveCodeLens`, for the lenses on screen.
+     */
+    codeLenses(file: FileEntry, counts = false): CodeLens[] {
         const out: CodeLens[] = [];
+        if (counts && file.origin === 'workspace') {
+            for (const t of allTypes(file.decls)) {
+                const at = (offset: number, n: number) => rangeOf(file, offset, offset + n);
+                const abstractType = t.kind === 'interface' || t.modifiers.includes('abstract');
+                out.push(CodeLens.create(at(t.nameStart, t.name.length), { uri: file.uri, offset: t.nameStart, kind: 'references' } satisfies LensData));
+                if (abstractType) out.push(CodeLens.create(at(t.nameStart, t.name.length), { uri: file.uri, offset: t.nameStart, kind: 'implementations' } satisfies LensData));
+                for (const m of t.members) {
+                    if (m.kind !== 'method') continue;
+                    out.push(CodeLens.create(at(m.nameStart, m.name.length), { uri: file.uri, offset: m.nameStart, kind: 'references' } satisfies LensData));
+                    const abstract = m.modifiers.includes('abstract') || (t.kind === 'interface' && m.bodyStart === undefined && !m.isStatic);
+                    if (abstract) out.push(CodeLens.create(at(m.nameStart, m.name.length), { uri: file.uri, offset: m.nameStart, kind: 'implementations' } satisfies LensData));
+                }
+            }
+        }
         for (const t of allTypes(file.decls)) {
             if (t.outer) continue;
             const m = t.members.find(m => m.kind === 'method' && m.name === 'main' && m.isStatic && m.type === 'void');
@@ -579,7 +597,29 @@ export class Features {
         }
         return out;
     }
+
+    /** Fill in a count lens: "3 references", "2 implementations". */
+    resolveCodeLens(lens: CodeLens): CodeLens {
+        const d = lens.data as LensData | undefined;
+        const file = d && this.index.fileFor(d.uri);
+        if (!d || !file) return lens;
+        let locs: Location[] = [];
+        if (d.kind === 'implementations') locs = this.implementations(file, d.offset);
+        else {
+            const r = this.resolver.resolveAt(file, d.offset);
+            if (r) locs = this.findReferences(r.target, false);
+        }
+        const n = locs.length;
+        const noun = d.kind === 'implementations' ? (n === 1 ? 'implementation' : 'implementations') : (n === 1 ? 'reference' : 'references');
+        lens.command = n
+            ? { title: `${n} ${noun}`, command: 'superj.showReferences', arguments: [d.uri, lens.range.start, locs] }
+            : { title: `0 ${noun}`, command: '' };
+        return lens;
+    }
 }
+
+/** What a count lens counts, at which declaration. */
+interface LensData { uri: string; offset: number; kind: 'references' | 'implementations' }
 
 function splitParams(s: string): string[] {
     const out: string[] = [];
