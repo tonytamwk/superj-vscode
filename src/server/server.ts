@@ -21,6 +21,7 @@ import { annotate, Checker, DiagnosticsHub, manifestDiagnostics } from './diagno
 import { foldingRanges } from './folding';
 import { Hierarchy } from './hierarchy';
 import { InlayHints } from './inlay';
+import { Lint } from './lint';
 import { manifestLinks } from './links';
 import { FileMoves } from './moves';
 import { LEGEND, SemanticTokensProvider } from './semantic';
@@ -79,6 +80,8 @@ function indexChanged() {
     changeTimer = setTimeout(() => {
         changeTimer = undefined;
         void connection.sendNotification(IndexChangedNotification);
+        // Another file's change can add or remove what a warning here is about.
+        for (const d of documents.all()) if (!isBuildFile(d.uri)) editorDiagnostics(d);
         // Another file's change can change what a name here is.
         if (canRefreshSemantic) void connection.languages.semanticTokens.refresh();
         if (canRefreshInlay) void connection.languages.inlayHint.refresh();
@@ -90,7 +93,8 @@ function indexChanged() {
 
 const index = new SymbolIndex(() => workspaceRoots, tc, () => sdkStubsDir(tc()), openText, indexChanged, log);
 const features = new Features(index);
-const actions = new CodeActions(index, features.resolver);
+const lint = new Lint(index, features.resolver);
+const actions = new CodeActions(index, features.resolver, lint);
 const semantic = new SemanticTokensProvider(index, features.resolver);
 const inlay = new InlayHints(index, features.resolver);
 const hierarchy = new Hierarchy(index, features.resolver);
@@ -255,13 +259,20 @@ connection.onDidChangeWatchedFiles(e => {
 // Documents
 
 function onContent(d: TextDocument) {
-    const diags = annotate(d.getText());
-    if (isBuildFile(d.uri)) validateManifestDoc(d);
-    else {
-        index.update(d.uri, d.getText());
-        const f = fileAt(d.uri);
-        if (f) diags.push(...unusedImportDiagnostics(f));
+    if (isBuildFile(d.uri)) {
+        validateManifestDoc(d);
+        hub.set(d.uri, 'editor', annotate(d.getText()));
+        return;
     }
+    index.update(d.uri, d.getText());
+    editorDiagnostics(d);
+}
+
+/** Checks the server makes itself: contracts, unused imports and declarations, unknown fields. */
+function editorDiagnostics(d: TextDocument) {
+    const diags = annotate(d.getText());
+    const f = fileAt(d.uri);
+    if (f) diags.push(...unusedImportDiagnostics(f), ...lint.diagnostics(f));
     hub.set(d.uri, 'editor', diags);
 }
 

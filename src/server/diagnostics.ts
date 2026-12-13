@@ -211,7 +211,8 @@ export type FixData =
     | { kind: 'unresolvedMethod'; name: string; owner?: string }
     | { kind: 'unresolvedVariable'; name: string }
     | { kind: 'missingToken'; token: string }
-    | { kind: 'missingMethods'; type: string; name: string };
+    | { kind: 'missingMethods'; type: string; name: string }
+    | { kind: 'unknownField'; name: string; owner: string };
 
 export function classify(message: string): FixData | undefined {
     let m = /^cannot find class '([\w$.]+)'/.exec(message);
@@ -222,6 +223,8 @@ export function classify(message: string): FixData | undefined {
     if (m) return { kind: 'unresolvedMethod', name: m[1] };
     m = /^cannot find symbol: (?:variable|field) '([\w$]+)'/.exec(message);
     if (m) return { kind: 'unresolvedVariable', name: m[1] };
+    m = /no field '([\w$]+)' in class '([\w$.]+)'/.exec(message);
+    if (m) return { kind: 'unknownField', name: m[1], owner: m[2] };
     m = /^class '([\w$]+)' must implement the abstract method '([\w$]+)'/.exec(message);
     if (m) return { kind: 'missingMethods', type: m[1], name: m[2] };
     m = /^Parse error: Expected '([^']+)' but found/i.exec(message);
