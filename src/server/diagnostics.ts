@@ -195,11 +195,45 @@ export class Checker {
             const l = lines[d.range.start.line];
             if (l === undefined) continue;
             const c = d.range.start.character;
+            if (relocateParseError(d, lines)) continue;
             const m = /^[A-Za-z_$][\w$]*|^"(?:[^"\\]|\\.)*"|^\S/.exec(l.slice(c));
             if (m) d.range = Range.create(d.range.start.line, c, d.range.start.line, c + m[0].length);
         }
         return diags;
     }
+}
+
+/**
+ * The parser reports a missing token where it found the next one: `Expected ';' but found int`
+ * lands on the following statement, possibly lines below the edit. When that token starts its
+ * line, point at the end of the previous line of code instead, where the token is missing; the
+ * message keeps the position the compiler reported.
+ */
+function relocateParseError(d: Diagnostic, lines: string[]): boolean {
+    if (!/^Parse error:.*\bexpected\b/i.test(d.message)) return false;
+    const { line, character } = d.range.start;
+    if ((lines[line] ?? '').slice(0, character).trim()) return false;
+    for (let i = line - 1; i >= 0 && i >= line - 50; i--) {
+        const code = stripLineComment(lines[i]).replace(/\s+$/, '');
+        if (!code.trim() || /^\s*(\*|\/\*)/.test(code)) continue;
+        const tok = /(?:[\w$]+|"(?:[^"\\]|\\.)*"|\S)$/.exec(code)!;
+        d.range = Range.create(i, tok.index, i, code.length);
+        d.message += `\n(reported at line ${line + 1}, column ${character + 1})`;
+        return true;
+    }
+    return false;
+}
+
+/** A line without its `//` comment (a `//` inside a string literal is kept). */
+function stripLineComment(l: string): string {
+    let inStr = false;
+    for (let i = 0; i < l.length; i++) {
+        const ch = l[i];
+        if (inStr) { if (ch === '\\') i++; else if (ch === '"') inStr = false; continue; }
+        if (ch === '"') inStr = true;
+        else if (ch === '/' && l[i + 1] === '/') return l.slice(0, i);
+    }
+    return l;
 }
 
 // ---------------------------------------------------------------------------------------------
