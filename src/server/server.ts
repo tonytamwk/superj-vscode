@@ -18,6 +18,7 @@ import { allTypes } from '../common/scanner';
 import { resolveToolchain, sdkStubsDir, sjHomeFailureMessage, Toolchain } from '../common/toolchain';
 import { CodeActions, unusedImportDiagnostics } from './actions';
 import { annotate, Checker, DiagnosticsHub, manifestDiagnostics } from './diagnostics';
+import { Hierarchy } from './hierarchy';
 import { InlayHints } from './inlay';
 import { LEGEND, SemanticTokensProvider } from './semantic';
 import { disposeShadows } from './shadow';
@@ -79,6 +80,7 @@ const features = new Features(index);
 const actions = new CodeActions(index, features.resolver);
 const semantic = new SemanticTokensProvider(index, features.resolver);
 const inlay = new InlayHints(index, features.resolver);
+const hierarchy = new Hierarchy(index, features.resolver);
 const hub = new DiagnosticsHub(connection);
 const checker = new Checker(hub, tc, () => settings.checkArgs, openText,
     () => documents.all().filter(d => d.uri.startsWith('file:')).map(d => ({ fsPath: uriToPath(d.uri), text: d.getText() })), log);
@@ -170,6 +172,8 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
             codeLensProvider: { resolveProvider: false },
             semanticTokensProvider: { legend: LEGEND, full: true, range: true },
             inlayHintProvider: { resolveProvider: false },
+            callHierarchyProvider: true,
+            typeHierarchyProvider: true,
             workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
         },
         serverInfo: { name: 'superj-language-server', version: '1.1.0' },
@@ -313,6 +317,20 @@ connection.languages.inlayHint.on(p => {
     const f = fileAt(p.textDocument.uri);
     return f && !isBuildFile(p.textDocument.uri) ? inlay.hints(f, p.range, settings.inlayHints.parameterNames) : [];
 });
+
+connection.languages.typeHierarchy.onPrepare(p => {
+    const f = fileAt(p.textDocument.uri);
+    return f && !isBuildFile(p.textDocument.uri) ? hierarchy.prepareType(f, f.doc.offsetAt(p.position)) : null;
+});
+connection.languages.typeHierarchy.onSupertypes(p => hierarchy.supertypes(p.item));
+connection.languages.typeHierarchy.onSubtypes(p => hierarchy.subtypes(p.item));
+
+connection.languages.callHierarchy.onPrepare(p => {
+    const f = fileAt(p.textDocument.uri);
+    return f && !isBuildFile(p.textDocument.uri) ? hierarchy.prepareCall(f, f.doc.offsetAt(p.position)) : null;
+});
+connection.languages.callHierarchy.onIncomingCalls(p => hierarchy.incomingCalls(p.item));
+connection.languages.callHierarchy.onOutgoingCalls(p => hierarchy.outgoingCalls(p.item));
 
 connection.onCodeAction(p => {
     if (isBuildFile(p.textDocument.uri)) return [];

@@ -223,3 +223,46 @@ test('local scopes: a block\'s locals are not visible after it', async () => {
     const vars = (r.items ?? r).filter(i => i.kind === 6).map(i => i.label).sort();
     assert.deepEqual(vars, ['a', 'after']);
 });
+
+// ---------------------------------------------------------------------------------------------
+// Type and call hierarchy
+
+test('type hierarchy: subtypes and supertypes', async () => {
+    const [shape] = await c.request('textDocument/prepareTypeHierarchy', at('Shape s', 1));
+    assert.equal(shape.name, 'Shape');
+    const subs = await c.request('typeHierarchy/subtypes', { item: shape });
+    assert.deepEqual(subs.map(s => s.name), ['Circle']);
+    const sups = await c.request('typeHierarchy/supertypes', { item: subs[0] });
+    assert.ok(sups.map(s => s.name).includes('Shape'), sups.map(s => s.name).join());
+});
+
+test('type hierarchy from inside a type uses that type', async () => {
+    const [item] = await c.request('textDocument/prepareTypeHierarchy', at('d =', 0));  // a local, not a type
+    assert.equal(item.name, 'Main');
+});
+
+test('call hierarchy: incoming calls of a method, grouped by caller', async () => {
+    const [item] = await c.request('textDocument/prepareCallHierarchy', at('dist2', 1));
+    assert.equal(item.name, 'dist2(Point o)');
+    assert.equal(item.detail, 'app.Point');
+    const incoming = await c.request('callHierarchy/incomingCalls', { item });
+    assert.deepEqual(incoming.map(i => `${i.from.detail}.${i.from.name}`).sort(),
+        ['app.Main.main(String[] args)', 'app.PointTest.distIsZero()']);
+});
+
+test('call hierarchy: incoming calls of a constructor', async () => {
+    const [item] = await c.request('textDocument/prepareCallHierarchy', at('new Point(1', 5));
+    assert.equal(item.name, 'Point(int x, int y)');
+    const incoming = await c.request('callHierarchy/incomingCalls', { item });
+    const main = incoming.find(i => i.from.name.startsWith('main'));
+    assert.equal(main.fromRanges.length, 2);  // p and q
+    assert.ok(incoming.some(i => i.from.name === 'distIsZero()'));
+});
+
+test('call hierarchy: outgoing calls', async () => {
+    const [item] = await c.request('textDocument/prepareCallHierarchy', at('main(', 1));
+    const out = await c.request('callHierarchy/outgoingCalls', { item });
+    const names = out.map(o => o.to.name);
+    for (const n of ['Point(int x, int y)', 'dist2(Point o)', 'Circle(double r)', 'twice(int x)', 'area()']) assert.ok(names.includes(n), `${n} in ${names}`);
+    assert.equal(out.find(o => o.to.name === 'Point(int x, int y)').fromRanges.length, 2);
+});
