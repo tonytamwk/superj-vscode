@@ -4,7 +4,7 @@
 
 import * as path from 'path';
 import {
-    CodeLens, CompletionItem, CompletionList, createConnection, DidChangeConfigurationNotification,
+    CodeActionKind, CodeLens, CompletionItem, CompletionList, createConnection, DidChangeConfigurationNotification,
     DidChangeWatchedFilesNotification, FileChangeType, InitializeParams, InitializeResult, ProposedFeatures,
     ResponseError, TextDocuments, TextDocumentSyncKind, WatchKind,
 } from 'vscode-languageserver/node';
@@ -16,6 +16,7 @@ import {
 } from '../common/protocol';
 import { allTypes } from '../common/scanner';
 import { resolveToolchain, sdkStubsDir, sjHomeFailureMessage, Toolchain } from '../common/toolchain';
+import { CodeActions, unusedImportDiagnostics } from './actions';
 import { annotate, Checker, DiagnosticsHub, manifestDiagnostics } from './diagnostics';
 import { disposeShadows } from './shadow';
 import { Features, manifestCompletion, RenameError } from './features';
@@ -31,6 +32,7 @@ let workspaceRoots: string[] = [];
 let canPullConfig = false;
 let canWatchFiles = false;
 let canWorkspaceFolders = false;
+let canProgress = false;
 let warnedNoToolchain = false;
 
 const log = (msg: string) => connection.console.log(msg);
@@ -59,9 +61,38 @@ function indexChanged() {
 
 const index = new SymbolIndex(() => workspaceRoots, tc, () => sdkStubsDir(tc()), openText, indexChanged, log);
 const features = new Features(index);
+const actions = new CodeActions(index, features.resolver);
 const hub = new DiagnosticsHub(connection);
 const checker = new Checker(hub, tc, () => settings.checkArgs, openText,
     () => documents.all().filter(d => d.uri.startsWith('file:')).map(d => ({ fsPath: uriToPath(d.uri), text: d.getText() })), log);
+
+/**
+ * Show work in the client's status bar (LSP work-done progress). With `delayMs`, only work that
+ * is still running after that long is shown, so quick checks do not flicker.
+ */
+async function withProgress<T>(title: string, work: () => Promise<T>, delayMs = 0): Promise<T> {
+    if (!canProgress) return work();
+    let reporter: { done(): void } | undefined;
+    let finished = false;
+    const timer = setTimeout(() => {
+        void connection.window.createWorkDoneProgress().then(r => {
+            if (finished) { r.done(); return; }
+            r.begin(title);
+            reporter = r;
+        }, () => { /* the client refused: no progress */ });
+    }, delayMs);
+    try {
+        return await work();
+    } finally {
+        finished = true;
+        clearTimeout(timer);
+        reporter?.done();
+    }
+}
+
+function reindex(): Promise<void> {
+    return withProgress('Indexing SuperJ sources', () => index.rebuild());
+}
 
 function fileAt(uri: string): FileEntry | undefined {
     return index.fileFor(uri, documents.get(uri)?.getText());
@@ -96,6 +127,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
     canPullConfig = !!caps.workspace?.configuration;
     canWatchFiles = !!caps.workspace?.didChangeWatchedFiles?.dynamicRegistration;
     canWorkspaceFolders = !!caps.workspace?.workspaceFolders;
+    canProgress = !!caps.window?.workDoneProgress;
     const init = params.initializationOptions as Partial<ServerSettings> | undefined;
     settings = { ...DEFAULTS, ...(init ?? {}) };
     workspaceRoots = params.workspaceFolders?.map(f => uriToPath(f.uri))
@@ -108,6 +140,9 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
             signatureHelpProvider: { triggerCharacters: ['(', ','] },
             hoverProvider: true,
             definitionProvider: true,
+            implementationProvider: true,
+            typeDefinitionProvider: true,
+            codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix, CodeActionKind.SourceOrganizeImports] },
             referencesProvider: true,
             documentHighlightProvider: true,
             documentSymbolProvider: { label: 'SuperJ' },
@@ -131,12 +166,12 @@ connection.onInitialized(async () => {
         connection.workspace.onDidChangeWorkspaceFolders(e => {
             const removed = new Set(e.removed.map(f => uriToPath(f.uri)));
             workspaceRoots = [...workspaceRoots.filter(r => !removed.has(r)), ...e.added.map(f => uriToPath(f.uri))];
-            void index.rebuild();
+            void reindex();
         });
     }
     await loadSettings();
     log(`[server] roots: ${workspaceRoots.join(', ') || '(none)'}; SJ_HOME: ${tc().sjHome ?? 'not found'}`);
-    await index.rebuild();
+    await reindex();
 });
 
 connection.onDidChangeConfiguration(async change => {
@@ -148,7 +183,7 @@ connection.onDidChangeConfiguration(async change => {
     }
     if (JSON.stringify([settings.sjHome, settings.superjPath]) !== before) {
         warnedNoToolchain = false;
-        void index.rebuild();
+        void reindex();
     }
 });
 
@@ -164,9 +199,14 @@ connection.onDidChangeWatchedFiles(e => {
 // Documents
 
 function onContent(d: TextDocument) {
+    const diags = annotate(d.getText());
     if (isBuildFile(d.uri)) validateManifestDoc(d);
-    else index.update(d.uri, d.getText());
-    hub.set(d.uri, 'editor', annotate(d.getText()));
+    else {
+        index.update(d.uri, d.getText());
+        const f = fileAt(d.uri);
+        if (f) diags.push(...unusedImportDiagnostics(f));
+    }
+    hub.set(d.uri, 'editor', diags);
 }
 
 documents.onDidOpen(e => onContent(e.document));
@@ -201,7 +241,8 @@ function scheduleUnsavedCheck(uri: string) {
 }
 
 async function runCheck(uri: string, unsaved = false): Promise<CheckResult> {
-    const r = await checker.check(uri, unsaved);
+    // A save-time check shows at once; a check of unsaved edits only if it is slow.
+    const r = await withProgress('superj check', () => checker.check(uri, unsaved), unsaved ? 1000 : 0);
     if (r.status === 'noToolchain' && !warnedNoToolchain) {
         warnedNoToolchain = true;
         const message = sjHomeFailureMessage(tc());
@@ -224,6 +265,22 @@ connection.onWorkspaceSymbol(p => features.workspaceSymbols(p.query));
 connection.onDefinition(p => {
     const f = fileAt(p.textDocument.uri);
     return f ? features.definition(f, f.doc.offsetAt(p.position)) : undefined;
+});
+
+connection.onImplementation(p => {
+    const f = fileAt(p.textDocument.uri);
+    return f ? features.implementations(f, f.doc.offsetAt(p.position)) : [];
+});
+
+connection.onTypeDefinition(p => {
+    const f = fileAt(p.textDocument.uri);
+    return f ? features.typeDefinition(f, f.doc.offsetAt(p.position)) : undefined;
+});
+
+connection.onCodeAction(p => {
+    if (isBuildFile(p.textDocument.uri)) return [];
+    const f = fileAt(p.textDocument.uri);
+    return f ? actions.provide(f, p) : [];
 });
 
 connection.onHover(p => {
@@ -294,7 +351,13 @@ connection.onCodeLens((p): CodeLens[] => {
 connection.onRequest(SyncBuildRequest, async (p: SyncBuildParams): Promise<SyncBuildResult> => index.syncBuild(p.root));
 
 // The client reports a missing toolchain for a check it asked for itself.
-connection.onRequest(CheckRequest, (p: CheckParams) => checker.check(p.uri));
+// An explicit check must report a result: if a check-on-type for the same project cancels it,
+// run it again.
+connection.onRequest(CheckRequest, (p: CheckParams) => withProgress('superj check', async () => {
+    let r = await checker.check(p.uri);
+    for (let i = 0; i < 3 && r.status === 'cancelled'; i++) r = await checker.check(p.uri);
+    return r;
+}));
 
 connection.onRequest(UnitSuitesRequest, async (): Promise<UnitSuite[]> => {
     await index.ready;

@@ -3,6 +3,11 @@
 ## 1.1.0
 
 * Editor intelligence now runs in a SuperJ language server (`out/server.js`) instead of the extension host. Completion, go to definition, hover, references, highlights, rename, signature help, outline, workspace symbols, the Run/Debug CodeLens, `superj check` diagnostics, editor checks and Build.sj validation and completion are served over LSP. The server can also be used from other LSP editors (`node out/server.js --stdio`).
+* Quick fixes: "Change to …" for misspelled classes, methods and variables; Add import / Add static import; Insert a missing `;`. Unused and repeated imports are shown faded, with Remove fixes, and **Organize Imports** sorts and cleans the import block.
+* Go to Implementation (subtypes of a type, overrides of a method) and Go to Type Definition.
+* Checks and indexing show progress in the status bar again.
+* Errors such as `cannot find symbol: method 'x'` are underlined on the name, not on the column the compiler reports.
+* `npm test`: language server tests against fixture projects.
 * Unsaved edits are type-checked as you type (`superj.checkOnType`, `superj.checkOnTypeDelay`): `superj check` runs on a temporary mirror of the project in which open editors replace the files on disk.
 * A parse error for a missing token (`Expected ';' but found int`) is shown at the end of the line where the token is missing, not on the next statement where the compiler reports it.
 * `superj check` parse errors (`File.sj:11:5: Parse error: …`, printed without an `error:` tag) now appear in the editor.
