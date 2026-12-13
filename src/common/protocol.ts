@@ -46,5 +46,9 @@ export interface ServerSettings {
     sjHome: string;
     superjPath: string;
     checkOnSave: boolean;
+    /** Check unsaved edits after typing pauses (through a mirror of the project). */
+    checkOnType: boolean;
+    /** Milliseconds of no typing before that check runs. */
+    checkOnTypeDelay: number;
     checkArgs: string[];
 }

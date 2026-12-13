@@ -16,6 +16,8 @@ function currentSettings(): ServerSettings {
         sjHome: c.get<string>('sjHome', ''),
         superjPath: c.get<string>('superjPath', ''),
         checkOnSave: c.get<boolean>('checkOnSave', true),
+        checkOnType: c.get<boolean>('checkOnType', true),
+        checkOnTypeDelay: c.get<number>('checkOnTypeDelay', 500),
         checkArgs: c.get<string[]>('checkArgs', []),
     };
 }

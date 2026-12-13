@@ -283,6 +283,17 @@
           "default": true,
           "markdownDescription": "Run `superj check` when a `.sj` file is saved and show its diagnostics in the editor."
         },
+        "superj.checkOnType": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Type-check unsaved edits as you type: when typing pauses, `superj check` runs on a temporary mirror of the project in which open editors replace the files on disk."
+        },
+        "superj.checkOnTypeDelay": {
+          "type": "number",
+          "default": 500,
+          "minimum": 100,
+          "markdownDescription": "Milliseconds without typing before **Check On Type** runs."
+        },
         "superj.checkArgs": {
           "type": "array",
           "items": {

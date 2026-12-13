@@ -9,6 +9,7 @@ import { TextDocument } from 'vscode-languageserver-textdocument';
 import { validateManifest } from '../common/manifest';
 import { CheckResult } from '../common/protocol';
 import { findProject, run, sdkPath, Toolchain, toolchainMissing } from '../common/toolchain';
+import { shadowFile, shadowProject } from './shadow';
 import { canonicalUri, pathToUri, uriToPath } from './workspace';
 
 type Layer = 'check' | 'editor' | 'manifest';
@@ -90,17 +91,22 @@ export class Checker {
         private toolchain: () => Toolchain,
         private checkArgs: () => string[],
         private openText: (uri: string) => string | undefined,
+        private openDocuments: () => { fsPath: string; text: string }[],
         private log: (msg: string) => void,
     ) { }
 
-    /** Check the Build.sj project holding `uri`, or the single file when there is none. */
-    async check(uri: string): Promise<CheckResult> {
+    /**
+     * Check the Build.sj project holding `uri`, or the single file when there is none. With
+     * `unsaved`, open editors' text is checked instead of what is on disk (see shadow.ts).
+     */
+    async check(uri: string, unsaved = false): Promise<CheckResult> {
         const tc = this.toolchain();
         if (toolchainMissing(tc)) return { status: 'noToolchain', errors: 0, warnings: 0 };
         const file = uriToPath(uri);
         const project = findProject(file);
         const extra = this.checkArgs();
         let cwd: string, args: string[], key: string;
+        let toReal = (p: string) => p;
         if (project) {
             cwd = project.root;
             args = ['check', ...extra];
@@ -108,9 +114,34 @@ export class Checker {
         } else {
             cwd = path.dirname(file);
             args = ['check', file, ...extra];
+            key = file;
+        }
+        if (unsaved) {
+            try {
+                if (project) {
+                    const overlays = new Map<string, string>();
+                    for (const d of this.openDocuments()) if (d.fsPath.startsWith(project.root + path.sep)) overlays.set(d.fsPath, d.text);
+                    const sh = shadowProject(project.root, overlays);
+                    cwd = sh.dir;
+                    toReal = sh.toReal;
+                } else {
+                    // A closed loose file has no buffer: its disk copy is what to check.
+                    const text = this.openText(uri);
+                    if (text !== undefined) {
+                        const sh = shadowFile(file, text);
+                        cwd = sh.dir;
+                        args = ['check', path.join(sh.dir, path.basename(file)), ...extra];
+                        toReal = sh.toReal;
+                    }
+                }
+            } catch (e) {
+                this.log(`[check] could not mirror ${key} for an unsaved check: ${e}`);
+                return { status: 'failed', errors: 0, warnings: 0, message: String(e) };
+            }
+        }
+        if (!project) {
             const sdk = sdkPath(tc);
             if (sdk) args.push('--sdk-path', sdk);
-            key = file;
         }
         this.running.get(key)?.abort();
         const ac = new AbortController();
@@ -119,8 +150,16 @@ export class Checker {
             const r = await run(tc, tc.superj, args, cwd, { timeoutMs: 300000, signal: ac.signal });
             if (ac.signal.aborted) return { status: 'cancelled', errors: 0, warnings: 0 };
             const text = r.stdout + '\n' + r.stderr;
-            this.log(`$ superj ${args.join(' ')}   (in ${cwd})\n${text.trim()}`);
             const parsed = parseDiagnostics(text, cwd);
+            if (unsaved) {
+                for (const p of parsed) {
+                    p.file = toReal(p.file);
+                    p.diag.message = p.diag.message.split(cwd).join(key);
+                }
+                this.log(`[check] ${key} (unsaved edits): ${parsed.length} diagnostic(s)`);
+            } else {
+                this.log(`$ superj ${args.join(' ')}   (in ${cwd})\n${text.trim()}`);
+            }
             const byFile = new Map<string, Diagnostic[]>();
             for (const p of parsed) {
                 const list = byFile.get(p.file) ?? [];
