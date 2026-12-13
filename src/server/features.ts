@@ -9,9 +9,11 @@ import {
 } from 'vscode-languageserver';
 import { CAPABILITY_NAMES, MANIFEST_KEYS, arrayField } from '../common/manifest';
 import {
-    allTypes, CONTEXTUAL_KEYWORDS, KEYWORDS, MemberDecl, memberAt, stripGenerics, tokenize, TypeDecl, typeAt,
+    allTypes, CONTEXTUAL_KEYWORDS, KEYWORDS, LocalVar, MemberDecl, memberAt, stripGenerics, tokenize, TypeDecl, typeAt,
 } from '../common/scanner';
 import { CompletionExtras } from './completions';
+import { Creator } from './create';
+import { ExpectedTypeRanking, paramTypeText } from './ranking';
 import { isArray, lineAround, Resolver, Target } from './resolver';
 import { FileEntry, pathToUri, SymbolIndex, TypeEntry } from './workspace';
 
@@ -133,10 +135,36 @@ export class RenameError extends Error { }
 export class Features {
     readonly resolver: Resolver;
     private extras: CompletionExtras;
+    private creator: Creator;
+    private ranking: ExpectedTypeRanking;
 
     constructor(private index: SymbolIndex) {
         this.resolver = new Resolver(index);
         this.extras = new CompletionExtras(index, this.resolver);
+        this.creator = new Creator(index, this.resolver);
+        this.ranking = new ExpectedTypeRanking(index);
+    }
+
+    /** The type the code expects at the caret, if it can be told. */
+    expectedType(file: FileEntry, offset: number): string | undefined {
+        return this.creator.expectedAt(file, offset, () => {
+            const h = this.signatureHelp(file, offset);
+            const sig = h?.signatures[h.activeSignature ?? 0];
+            const params = sig?.parameters ?? [];
+            if (!params.length) return undefined;
+            const n = h!.activeParameter ?? 0;
+            const p = params[Math.min(n, params.length - 1)].label;
+            const type = typeof p === 'string' ? paramTypeText(p) : undefined;
+            // Past the last parameter only a varargs one still takes arguments.
+            if (n >= params.length && !type?.endsWith('...')) return undefined;
+            return type?.replace(/\.\.\.$/, '');
+        });
+    }
+
+    private ranked<T extends CompletionItem[] | CompletionList>(result: T, file: FileEntry, offset: number): T {
+        const items = Array.isArray(result) ? result : result.items;
+        this.ranking.rank(items, this.expectedType(file, offset), file, offset);
+        return result;
     }
 
     documentSymbols(file: FileEntry): DocumentSymbol[] {
@@ -331,7 +359,7 @@ export class Features {
 
         // `new Po|`: constructors, with their parameters as snippet placeholders.
         if (/\bnew\s+[A-Za-z_$]?[\w$]*$/.test(line) && !/\.\s*[\w$]*$/.test(line)) {
-            return CompletionList.create(this.extras.constructors(file, offset, { importEdit: t => this.importEdit(file, t) }), false);
+            return this.ranked(CompletionList.create(this.extras.constructors(file, offset, { importEdit: t => this.importEdit(file, t) }), false), file, offset);
         }
 
         if (/@\w*$/.test(line)) {
@@ -344,7 +372,7 @@ export class Features {
             const dotOffset = offset - dot[0].length;
             const toks = tokenize(file.text, Math.max(0, dotOffset - 4000), dotOffset);
             const recv = this.resolver.resolveChain(file, toks, toks.length, offset);
-            if (recv) return this.memberCompletions(recv.entry, recv.isStatic, recv.text, file, offset);
+            if (recv) return this.ranked(this.memberCompletions(recv.entry, recv.isStatic, recv.text, file, offset), file, offset);
             // Package prefix (a.b.) or unknown receiver: packages/classes, then every member name.
             const q = /([\w.]+)\.\s*[\w$]*$/.exec(line)?.[1];
             const pkgItems = q ? this.packageMembers(q) : [];
@@ -354,7 +382,22 @@ export class Features {
         const scope = this.scopeCompletions(file, offset);
         // Where a member declaration starts in a class body: override/implement stubs too.
         scope.items.unshift(...this.extras.overrides(file, offset, line));
-        return scope;
+        return this.ranked(scope, file, offset);
+    }
+
+    /** `int n = |`: the caret is in n's own initializer, where n cannot be used yet. */
+    private inOwnInitializer(file: FileEntry, l: LocalVar, offset: number): boolean {
+        if (l.isParam || l.offset >= offset) return false;
+        const between = file.text.slice(l.offset, offset);
+        if (!/^[\w$]+\s*=/.test(between)) return false;
+        // Still the same declarator: no statement end, block, or next declarator in between.
+        let depth = 0;
+        for (const ch of between) {
+            if (ch === '(' || ch === '[' || ch === '{') depth++;
+            else if (ch === ')' || ch === ']' || ch === '}') depth--;
+            else if (depth <= 0 && (ch === ';' || ch === ',')) return false;
+        }
+        return depth >= 0;
     }
 
     /** Whether a type is usable here without an import, and if not, the import to add. */
@@ -470,7 +513,7 @@ export class Features {
         const seen = new Set<string>();
         // Locals and parameters (nearest first).
         for (const l of this.resolver.locals(file, offset).reverse()) {
-            if (seen.has(l.name)) continue;
+            if (seen.has(l.name) || this.inOwnInitializer(file, l, offset)) continue;
             seen.add(l.name);
             out.push({ label: l.name, labelDetails: { description: l.type }, kind: CompletionItemKind.Variable, sortText: '0' + l.name });
         }
@@ -484,7 +527,8 @@ export class Features {
                 if (staticCtx && !m.isStatic && t === typeAt(file.decls, offset)) continue;
                 seen.add(m.name);
                 const c = this.memberItem(m, owner);
-                c.sortText = '1' + m.name;
+                // Object's members (equals, hashCode, …) after the class's own.
+                c.sortText = (owner.decl.qualifiedName === 'sj.lang.Object' ? '2' : '1') + m.name;
                 out.push(c);
             }
         }

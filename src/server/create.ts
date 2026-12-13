@@ -295,6 +295,66 @@ export class Creator {
         return a === s ? undefined : 'Object';
     }
 
+    /**
+     * The type expected at the caret, for ranking completions: what is being typed there (a
+     * name, or a member after `recv.`) is the expression. `paramType` answers for call
+     * arguments (from signature help). Undefined when nothing can be told.
+     */
+    expectedAt(file: FileEntry, offset: number, paramType: () => string | undefined): string | undefined {
+        const toks = tokenize(file.text, Math.max(0, offset - 4000), offset);
+        let a = toks.length;
+        if (a && toks[a - 1].kind === 'ident' && toks[a - 1].end === offset) a--;
+        // `recv.` / `recv.pre`: the expression starts at the receiver.
+        if (toks[a - 1]?.text === '.') {
+            let k = a - 2;
+            for (; ;) {
+                if (toks[k]?.text === ')' || toks[k]?.text === ']') {
+                    const open = toks[k].text === ')' ? '(' : '[', close = toks[k].text;
+                    for (let d = 0; k >= 0; k--) {
+                        if (toks[k].text === close) d++;
+                        else if (toks[k].text === open && --d === 0) break;
+                    }
+                    k--;
+                    if (open === '[' && (toks[k]?.text === ']' || toks[k]?.text === ')')) continue;
+                }
+                break;
+            }
+            if (k < 0 || (toks[k].kind !== 'ident' && toks[k].kind !== 'string' && toks[k].text !== 'this')) return undefined;
+            a = this.chainStart(toks, k);
+        }
+        // `Shape s = new |`: what `new` makes is the expression.
+        if (toks[a - 1]?.text === 'new') a--;
+        const before = toks[a - 1]?.text;
+        if (!before) return undefined;
+        if (before === '=' || /^[-+*\/%&|^]=$|^<<=$|^>>>?=$/.test(before)) {
+            const s = this.statementStart(toks, a - 1);
+            if (toks[a - 2]?.kind === 'ident' && before === '=') {
+                const decl = this.declaredTypeBefore(toks, s, a - 2);
+                if (decl) return decl;
+            }
+            return s <= a - 2 ? this.exprType(file, toks, s, a - 2, offset) : undefined;
+        }
+        if (before === 'return') {
+            const m = memberAt(file.decls, offset);
+            return m && m.member.type !== 'void' && m.member.kind === 'method' ? m.member.type : undefined;
+        }
+        if (before === '(' && ['if', 'while'].includes(toks[a - 2]?.text ?? '')) return 'boolean';
+        if (before === '!' || before === '&&' || before === '||') return 'boolean';
+        if (before === '(' || before === ',') return paramType();
+        if (['==', '!=', '<', '>', '<=', '>='].includes(before)) {
+            // The left operand: back to the nearest boundary at its depth.
+            let k = a - 2;
+            for (let d = 0; k >= 0; k--) {
+                const x = toks[k].text;
+                if (x === ')' || x === ']') d++;
+                else if (x === '(' || x === '[') { if (d === 0) break; d--; }
+                else if (d === 0 && (x === ',' || x === ';' || x === '{' || x === '}' || x === '=' || x === '&&' || x === '||' || x === '!' || x === 'return' || x === '?' || x === ':')) break;
+            }
+            return k + 1 <= a - 2 ? this.exprType(file, toks, k + 1, a - 2, offset) : undefined;
+        }
+        return undefined;
+    }
+
     /** `final List<String> name` from statement start s to the name at index n: the type text. */
     private declaredTypeBefore(toks: Token[], s: number, n: number): string | undefined {
         let k = s;

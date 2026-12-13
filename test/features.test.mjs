@@ -529,3 +529,45 @@ test('quick fixes work for a diagnostic that arrives without its data', async ()
     const unused = { range: { start: pos(text, 'import sj'), end: pos(text, 'ArrayList;', 10) }, severity: 4, source: 'superj', code: 'unused-import', message: "Unused import 'sj.util.ArrayList'" };
     assert.ok((await ask(unused)).some(a => a.title === 'Remove unused import'));
 });
+
+// ---------------------------------------------------------------------------------------------
+// Expected-type ranking
+
+test('completion ranks items of the expected type first', async () => {
+    const rel = 'app/src/app/Rank.sj';
+    const base = 'package app;\n\nclass Rank {\n    int count;\n    String name;\n    boolean ready;\n\n    int twiceOf(int v) { return v * 2; }\n\n'
+        + '    void use(Point p, long big) {\n        int total = 0;\n        String note = "";\n        Circle circle = new Circle(1.0);\n        CARET\n    }\n}\n';
+    let opened = false;
+    /** The first `n` labels in display order, `*` marking the preselected one. */
+    const top = async (code, n = 3) => {
+        const text = base.replace('CARET', code);
+        if (opened) c.change(rel, text); else { c.open(rel, text); opened = true; }
+        const r = await c.request('textDocument/completion', { textDocument: { uri: c.uri(rel) }, position: pos(text, code + '\n    }', code.length), context: { triggerKind: 1 } });
+        return (r.items ?? r).sort((a, b) => (a.sortText ?? a.label).localeCompare(b.sortText ?? b.label)).slice(0, n).map(i => (i.preselect ? '*' : '') + i.label);
+    };
+    // Declarations: exact type first; the variable being declared is not offered.
+    assert.deepEqual(await top('int n = '), ['*total', 'count', 'twiceOf']);
+    assert.deepEqual(await top('String s = '), ['*note', 'name', 'identityToString']);  // Object's, after the class's own
+    // Widening: an int fits a long, after the longs.
+    assert.deepEqual(await top('long l = '), ['*big', 'total', 'count']);
+    // Subtypes count as the expected type.
+    assert.deepEqual(await top('Shape sh = '), ['*circle', 'null', 'big']);
+    assert.deepEqual(await top('Shape sh = new ', 1), ['*Circle'], 'constructors of subtypes');  // then Sq, Square from earlier tests
+    // Conditions, arguments, comparisons, members after a dot.
+    assert.deepEqual(await top('if (', 1), ['*ready']);
+    assert.deepEqual(await top('twiceOf('), ['*total', 'count', 'twiceOf']);
+    assert.deepEqual(await top('boolean b = total == '), ['*total', 'count', 'twiceOf']);
+    assert.deepEqual(await top('int k = p.', 3), ['*dist2', 'x', 'y']);
+    // Nothing expected (a void method's return): the usual order.
+    assert.deepEqual(await top('return '), ['big', 'circle', 'note']);
+});
+
+test('a declaration\'s own variable is not offered in its initializer, but earlier declarators are', async () => {
+    const rel = 'app/src/app/Decl.sj';
+    const text = 'package app;\n\nclass Decl {\n    void f() {\n        int a = 1, b = \n    }\n}\n';
+    c.open(rel, text);
+    const r = await c.request('textDocument/completion', { textDocument: { uri: c.uri(rel) }, position: pos(text, 'b = ', 4), context: { triggerKind: 1 } });
+    const vars = (r.items ?? r).filter(i => i.kind === 6).map(i => i.label);
+    assert.ok(vars.includes('a'));
+    assert.ok(!vars.includes('b'));
+});
