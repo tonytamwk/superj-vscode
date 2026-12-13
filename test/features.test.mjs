@@ -504,3 +504,16 @@ test('quick fix: create class with the constructor a new expression needs', asyn
     assert.equal(create.uri, c.uri('app/src/app/Gadget.sj'));
     assert.equal(edit.edits[0].newText, 'package app;\n\npublic class Gadget {\n    public Gadget(int arg0, String arg1) {\n    }\n}\n');
 });
+
+// ---------------------------------------------------------------------------------------------
+// 1.1.1 regressions
+
+test('references without declarations leave out constructors; with them, include them', async () => {
+    const rel = 'app/src/app/Point.sj';
+    const text = fs.readFileSync(path.join(root, rel), 'utf8');
+    const ask = includeDeclaration => c.request('textDocument/references', { textDocument: { uri: c.uri(rel) }, position: pos(text, 'class Point', 6), context: { includeDeclaration } });
+    const ctorLine = text.split('\n').findIndex(l => l.includes('public Point(')) ;
+    const inPoint = locs => locs.filter(l => l.uri === c.uri(rel)).map(l => l.range.start.line);
+    assert.ok(!inPoint(await ask(false)).includes(ctorLine), 'constructor listed as a reference');
+    assert.ok(inPoint(await ask(true)).includes(ctorLine), 'constructor missing with declarations');
+});

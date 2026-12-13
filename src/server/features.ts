@@ -291,8 +291,9 @@ export class Features {
                 target.kind === 'local' ? target.local.name : undefined;
         if (!name || !decl) return [];
         const out: Location[] = [];
-        // A class's constructors carry its name: renaming the class renames them too.
-        if (target.kind === 'type') {
+        // A class's constructors carry its name: renaming the class renames them too. They are
+        // declarations, so only listed when declarations are.
+        if (target.kind === 'type' && includeDecl) {
             const e = target.entry;
             if (e.file.origin === 'workspace' && (!only || only.uri === e.file.uri)) {
                 for (const m of e.decl.members) {
