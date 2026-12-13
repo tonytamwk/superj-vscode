@@ -28,7 +28,7 @@ npm install && npm run compile
 node out/server.js --stdio
 ```
 
-It reads the `superj` configuration section (`sjHome`, `superjPath`, `checkOnSave`, `checkArgs`) through `workspace/configuration`, or from `initializationOptions` when the client cannot serve configuration. It indexes the workspace folders, the SDK stubs under `$SJ_HOME/sdk/stubs`, and dependency sources after a Build.sj sync. It runs `superj check` when a file is saved and publishes the results. Besides standard LSP, it answers a few `superj/*` requests used by the extension (Build.sj sync, check now, test suites, type and file lookup), listed in `src/common/protocol.ts`. Other clients can ignore them.
+It reads the `superj` configuration section (`sjHome`, `superjPath`, `checkOnSave`, `checkArgs`) through `workspace/configuration`, or from `initializationOptions` when the client cannot serve configuration. It indexes the workspace folders, the SDK stubs under `$SJ_HOME/sdk/stubs`, and dependency sources after a Build.sj sync. It runs `superj check` when a file is saved, and on unsaved edits once typing pauses, and publishes the results. Besides standard LSP, it answers a few `superj/*` requests used by the extension (Build.sj sync, check now, test suites, type and file lookup), listed in `src/common/protocol.ts`. Other clients can ignore them.
 
 ## Requirements
 
@@ -44,6 +44,8 @@ It reads the `superj` configuration section (`sjHome`, `superjPath`, `checkOnSav
 | `superj.clangPath` | `""` | clang for single-file links (`--clang-path`) |
 | `superj.lldbDapPath` | `""` | `lldb-dap` for debugging |
 | `superj.checkOnSave` | `true` | run `superj check` on save |
+| `superj.checkOnType` | `true` | check unsaved edits when typing pauses |
+| `superj.checkOnTypeDelay` | `500` | milliseconds without typing before that check |
 | `superj.checkArgs` | `[]` | extra `superj check` flags, e.g. `--warn-alloc-in-loop` |
 | `superj.runArgs` | `[]` | program arguments for Run/Debug |
 
@@ -84,7 +86,7 @@ The code is split three ways:
 
 ## Limitations
 
-The language server works from a structural scan of the source and SDK stubs (as the IntelliJ plugin's indexes did), not from the compiler's type checker. Overload resolution, generic type arguments and lambdas are approximated. Type errors come from `superj check`, which runs on save, so they reflect the file as saved, not unsaved edits.
+The language server works from a structural scan of the source and SDK stubs (as the IntelliJ plugin's indexes did), not from the compiler's type checker. Overload resolution, generic type arguments and lambdas are approximated. Type errors come from `superj check`. It reads only files on disk, so to check unsaved edits the server runs it on a temporary mirror of the project (symlinks to your files, with open editors' text written in their place). Turn this off with `superj.checkOnType` if a project is too large to check on every pause.
 
 ## Contributing
 

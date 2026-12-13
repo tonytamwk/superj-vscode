@@ -17,13 +17,14 @@ import {
 import { allTypes } from '../common/scanner';
 import { resolveToolchain, sdkStubsDir, sjHomeFailureMessage, Toolchain } from '../common/toolchain';
 import { annotate, Checker, DiagnosticsHub, manifestDiagnostics } from './diagnostics';
+import { disposeShadows } from './shadow';
 import { Features, manifestCompletion, RenameError } from './features';
 import { canonicalUri, FileEntry, isBuildFile, SymbolIndex, uriToPath } from './workspace';
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
 
-const DEFAULTS: ServerSettings = { sjHome: '', superjPath: '', checkOnSave: true, checkArgs: [] };
+const DEFAULTS: ServerSettings = { sjHome: '', superjPath: '', checkOnSave: true, checkOnType: true, checkOnTypeDelay: 500, checkArgs: [] };
 let settings: ServerSettings = { ...DEFAULTS };
 let toolchain: Toolchain | undefined;
 let workspaceRoots: string[] = [];
@@ -59,7 +60,8 @@ function indexChanged() {
 const index = new SymbolIndex(() => workspaceRoots, tc, () => sdkStubsDir(tc()), openText, indexChanged, log);
 const features = new Features(index);
 const hub = new DiagnosticsHub(connection);
-const checker = new Checker(hub, tc, () => settings.checkArgs, openText, log);
+const checker = new Checker(hub, tc, () => settings.checkArgs, openText,
+    () => documents.all().filter(d => d.uri.startsWith('file:')).map(d => ({ fsPath: uriToPath(d.uri), text: d.getText() })), log);
 
 function fileAt(uri: string): FileEntry | undefined {
     return index.fileFor(uri, documents.get(uri)?.getText());
@@ -168,20 +170,38 @@ function onContent(d: TextDocument) {
 }
 
 documents.onDidOpen(e => onContent(e.document));
-documents.onDidChangeContent(e => onContent(e.document));
+documents.onDidChangeContent(e => {
+    onContent(e.document);
+    scheduleUnsavedCheck(e.document.uri);
+});
 documents.onDidClose(e => {
     hub.set(e.document.uri, 'editor', []);
     hub.set(e.document.uri, 'manifest', []);
     // The buffer may have been discarded: fall back to what is on disk.
     index.updateFromDisk(e.document.uri);
+    clearTimeout(typingTimers.get(e.document.uri));
+    // Its project's diagnostics may describe the discarded edits: re-check without them.
+    if (settings.checkOnType && e.document.uri.startsWith('file:')) void runCheck(e.document.uri, true);
 });
 documents.onDidSave(e => {
     if (!settings.checkOnSave) return;
     void runCheck(e.document.uri);
 });
 
-async function runCheck(uri: string): Promise<CheckResult> {
-    const r = await checker.check(uri);
+// Unsaved edits are checked once typing pauses. Opening a file does not trigger it: the buffer
+// matches the disk then, and the save-time check covers that.
+const typingTimers = new Map<string, NodeJS.Timeout>();
+function scheduleUnsavedCheck(uri: string) {
+    if (!settings.checkOnType || !uri.startsWith('file:')) return;
+    clearTimeout(typingTimers.get(uri));
+    typingTimers.set(uri, setTimeout(() => {
+        typingTimers.delete(uri);
+        void runCheck(uri, true);
+    }, Math.max(100, settings.checkOnTypeDelay)));
+}
+
+async function runCheck(uri: string, unsaved = false): Promise<CheckResult> {
+    const r = await checker.check(uri, unsaved);
     if (r.status === 'noToolchain' && !warnedNoToolchain) {
         warnedNoToolchain = true;
         const message = sjHomeFailureMessage(tc());
@@ -312,6 +332,9 @@ connection.onRequest(FindSourceFileRequest, async (p: FindSourceFileParams): Pro
     const hit = files.find(f => f.fsPath.endsWith(path.sep + norm)) ?? files.find(f => path.basename(f.fsPath) === path.basename(norm));
     return hit?.uri ?? null;
 });
+
+connection.onShutdown(() => disposeShadows());
+process.on('exit', () => disposeShadows());
 
 documents.listen(connection);
 connection.listen();
