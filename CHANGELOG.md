@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1
+
+* Fixed: Find References and the reference counts above a class listed its constructors as references.
+* Fixed: quick fixes were sometimes missing from the lightbulb when a check republished diagnostics during the request.
+* The Marketplace publish workflow uses `actions/checkout` and `actions/setup-node` v7 (Node 24).
+
 ## 1.1.0
 
 ### SuperJ language server
