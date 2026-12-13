@@ -9,3 +9,4 @@ tsconfig.json
 .github/**
 esbuild.mjs
 test/**
+docs/**
