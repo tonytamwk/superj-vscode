@@ -336,3 +336,74 @@ test('renaming a class renames its constructors once each', async () => {
     assert.equal(new Set(keys).size, keys.length);
     assert.equal(applyEdits(text, edits).match(/\bPt\b/g).length, 3);  // class, constructor, parameter type
 });
+
+// ---------------------------------------------------------------------------------------------
+// Completion extras: override/implement stubs, constructor snippets
+
+async function complete(rel, text, needle, delta = needle.length) {
+    const r = await c.request('textDocument/completion', { textDocument: { uri: c.uri(rel) }, position: pos(text, needle, delta), context: { triggerKind: 1 } });
+    return r.items ?? r;
+}
+
+test('completion in a class body offers stubs for unimplemented methods', async () => {
+    const rel = 'app/src/app/Square.sj';
+    const text = 'package app;\n\npublic class Square implements Shape {\n    double side;\n\n    ar\n}\n';
+    c.open(rel, text);
+    const items = await complete(rel, text, '    ar');
+    const area = items.find(i => i.label === 'area' && i.textEdit);
+    assert.ok(area, 'area stub offered');
+    assert.equal(area.labelDetails.description, 'implement Shape');
+    assert.equal(area.textEdit.newText, '@Override\npublic double area() {\n\treturn ${0:0.0};\n}');
+    assert.deepEqual(area.textEdit.range.start, { line: 5, character: 4 });
+    assert.equal(area.insertTextFormat, 2);
+});
+
+test('no stubs for methods already overridden, nor inside a method body', async () => {
+    const rel = 'app/src/app/Square2.sj';
+    const text = 'package app;\n\npublic class Square2 implements Shape {\n    public double area() { return 1.0; }\n    \n    void f() {\n        ar\n    }\n}\n';
+    c.open(rel, text);
+    const inBody = await complete(rel, text, '    \n', 4);
+    assert.ok(!inBody.some(i => i.label === 'area' && i.textEdit), 'area is already implemented');
+    const inMethod = await complete(rel, text, '        ar');
+    assert.ok(!inMethod.some(i => i.textEdit?.newText?.startsWith('@Override')));
+});
+
+test('completion after new offers each constructor as a snippet', async () => {
+    const rel = 'app/src/app/News.sj';
+    const text = 'package app;\n\nclass News {\n    void f() {\n        Object o = new P\n    }\n}\n';
+    c.open(rel, text);
+    const items = await complete(rel, text, 'new P');
+    const point = items.find(i => i.label === 'Point');
+    assert.equal(point.insertText, 'Point(${1:x}, ${2:y})$0');
+    assert.equal(point.labelDetails.detail, '(int x, int y)');
+    assert.equal(point.kind, 4);  // Constructor
+    assert.equal(items.find(i => i.label === 'Circle').insertText, 'Circle(${1:r})$0');
+    assert.ok(!items.some(i => i.label === 'Shape'), 'interfaces cannot be constructed');
+    // Another package: a default constructor, imported on accept.
+    const util = items.find(i => i.label === 'Util');
+    assert.equal(util.insertText, 'Util()$0');
+    assert.equal(util.additionalTextEdits[0].newText.trim(), 'import lib.Util;');
+    assert.ok(items.some(i => i.label === 'int'), 'primitives for arrays');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Build.sj links
+
+test('Build.sj links dependencies, entry and git repositories', async () => {
+    const rel = 'app/Build.sj';
+    const orig = fs.readFileSync(path.join(root, rel), 'utf8');
+    const text = orig.replace('}\n', '    static final String[] gitDependencies = { "json", "git@github.com:acme/sj-json.git", "v1.2" };\n}\n');
+    c.open(rel, text);
+    const links = await c.request('textDocument/documentLink', { textDocument: { uri: c.uri(rel) } });
+    const shown = links.map(l => {
+        const line = text.split('\n')[l.range.start.line];
+        return `${line.slice(l.range.start.character, l.range.end.character)} -> ${l.target.replace(c.uri('x').slice(0, -1), '')}`;
+    }).sort();
+    assert.deepEqual(shown, [
+        '../lib -> lib/Build.sj',
+        'app.Main -> app/src/app/Main.sj#L6,14',
+        'git@github.com:acme/sj-json.git -> https://github.com/acme/sj-json',
+        'lib -> lib/Build.sj',
+    ]);
+    c.change(rel, orig);
+});
