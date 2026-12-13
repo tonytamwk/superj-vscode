@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { applyEdits, Client, copyFixtures, pos } from './lsp.mjs';
 
@@ -265,4 +266,73 @@ test('call hierarchy: outgoing calls', async () => {
     const names = out.map(o => o.to.name);
     for (const n of ['Point(int x, int y)', 'dist2(Point o)', 'Circle(double r)', 'twice(int x)', 'area()']) assert.ok(names.includes(n), `${n} in ${names}`);
     assert.equal(out.find(o => o.to.name === 'Point(int x, int y)').fromRanges.length, 2);
+});
+
+// ---------------------------------------------------------------------------------------------
+// File and folder renames (workspace/willRenameFiles)
+
+/** Ask what a rename would change; returns { 'Main.sj': newText, … } for each edited file. */
+async function willRename(from, to) {
+    const r = await c.request('workspace/willRenameFiles', { files: [{ oldUri: c.uri(from), newUri: c.uri(to) }] });
+    const out = {};
+    for (const [uri, edits] of Object.entries(r?.changes ?? {})) {
+        const rel = decodeURIComponent(uri).slice(c.uri('x').length - 1);
+        // Buffers opened only in memory by earlier tests are not on disk.
+        if (fs.existsSync(path.join(root, rel))) out[rel] = applyEdits(fs.readFileSync(path.join(root, rel), 'utf8'), edits);
+    }
+    return out;
+}
+
+test('renaming a file renames its type and every reference', async () => {
+    const r = await willRename('app/src/app/Point.sj', 'app/src/app/Pt.sj');
+    assert.match(r['app/src/app/Point.sj'], /public class Pt\b/);
+    assert.doesNotMatch(r['app/src/app/Point.sj'], /\bPoint\b/);
+    assert.match(r['app/src/app/Main.sj'], /Pt p = new Pt\(1, 2\);\n\s+Pt q = new Pt\(3, 4\);/);
+    assert.match(r['app/test/PointTest.sj'], /Pt p = new Pt\(1, 1\);/);
+    assert.match(r['app/test/PointTest.sj'], /dist2/);
+});
+
+test('moving a file to another package updates package, imports and users', async () => {
+    const r = await willRename('app/src/app/Circle.sj', 'app/src/app/shapes/Circle.sj');
+    const circle = r['app/src/app/Circle.sj'];
+    assert.match(circle, /^package app\.shapes;/);
+    // Shape stayed behind in `app`: the moved file must import it now.
+    assert.match(circle, /\nimport app\.Shape;\n/);
+    // Main used Circle as a same-package type.
+    assert.match(r['app/src/app/Main.sj'], /import lib\.Util;\nimport app\.shapes\.Circle;\n/);
+    assert.equal(r['app/test/PointTest.sj'], undefined);
+});
+
+test('moving a folder renames the package for every import', async () => {
+    const r = await willRename('lib/src/lib', 'lib/src/util');
+    assert.match(r['lib/src/lib/Util.sj'], /^package util;/);
+    assert.match(r['app/src/app/Main.sj'], /\nimport util\.Util;\n/);
+    assert.doesNotMatch(r['app/src/app/Main.sj'], /import lib\./);
+});
+
+test('moving a file rewrites fully qualified names', async () => {
+    const rel = 'app/src/app/Qual.sj';
+    const text = 'package app;\n\nclass Qual {\n    app.Point p = new app.Point(0, 0);\n    int n = app.Point.ORIGIN_X;\n}\n';
+    fs.writeFileSync(path.join(root, rel), text);
+    c.open(rel, text);
+    const r = await willRename('app/src/app/Point.sj', 'app/src/app/geo/Point.sj');
+    assert.match(r[rel], /app\.geo\.Point p = new app\.geo\.Point\(0, 0\);/);
+    assert.match(r[rel], /app\.geo\.Point\.ORIGIN_X/);
+    assert.match(r['app/src/app/Point.sj'], /^package app\.geo;/);
+    fs.unlinkSync(path.join(root, rel));
+});
+
+test('renaming a non-SuperJ path changes nothing', async () => {
+    const r = await c.request('workspace/willRenameFiles', { files: [{ oldUri: c.uri('app/README.md'), newUri: c.uri('app/README2.md') }] });
+    assert.equal(r, null);
+});
+
+test('renaming a class renames its constructors once each', async () => {
+    const rel = 'app/src/app/Point.sj';
+    const text = fs.readFileSync(path.join(root, rel), 'utf8');
+    const r = await c.request('textDocument/rename', { textDocument: { uri: c.uri(rel) }, position: pos(text, 'class Point', 6), newName: 'Pt' });
+    const edits = r.documentChanges.find(d => d.textDocument?.uri === c.uri(rel)).edits;
+    const keys = edits.map(e => `${e.range.start.line}:${e.range.start.character}`);
+    assert.equal(new Set(keys).size, keys.length);
+    assert.equal(applyEdits(text, edits).match(/\bPt\b/g).length, 3);  // class, constructor, parameter type
 });

@@ -247,9 +247,21 @@ export class Features {
         return rangeOf(file, r.word.start, r.word.end);
     }
 
-    rename(file: FileEntry, offset: number, newName: string): WorkspaceEdit | undefined {
+    /**
+     * `fileRenameEdits`: the client asks for will-rename edits before renaming a file. Renaming
+     * a type named after its file is then just the file rename: its will-rename edits rename the
+     * type everywhere, against the text as it is. (Text edits sent alongside would be applied
+     * either twice or, after the rename, to a path that no longer exists.)
+     */
+    rename(file: FileEntry, offset: number, newName: string, fileRenameEdits = false): WorkspaceEdit | undefined {
         this.prepareRename(file, offset);
         const r = this.resolver.resolveAt(file, offset)!;
+        if (fileRenameEdits && r.target.kind === 'type') {
+            const e = r.target.entry;
+            if (!e.decl.outer && path.basename(e.file.fsPath) === `${e.decl.name}.sj`) {
+                return { documentChanges: [RenameFile.create(e.file.uri, pathToUri(path.join(path.dirname(e.file.fsPath), `${newName}.sj`)))] };
+            }
+        }
         const byUri = new Map<string, TextEdit[]>();
         for (const l of this.findReferences(r.target, true)) {
             const list = byUri.get(l.uri) ?? [];
@@ -276,6 +288,15 @@ export class Features {
                 target.kind === 'local' ? target.local.name : undefined;
         if (!name || !decl) return [];
         const out: Location[] = [];
+        // A class's constructors carry its name: renaming the class renames them too.
+        if (target.kind === 'type') {
+            const e = target.entry;
+            if (e.file.origin === 'workspace' && (!only || only.uri === e.file.uri)) {
+                for (const m of e.decl.members) {
+                    if (m.kind === 'constructor' && m.name === name) out.push(this.index.location(e.file, m.nameStart, name.length));
+                }
+            }
+        }
         const files = only ? [only] : target.kind === 'local' ? [target.file] : this.index.allFiles().filter(f => f.origin === 'workspace');
         for (const f of files) {
             if (!f.text.includes(name)) continue;

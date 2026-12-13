@@ -20,6 +20,7 @@ import { CodeActions, unusedImportDiagnostics } from './actions';
 import { annotate, Checker, DiagnosticsHub, manifestDiagnostics } from './diagnostics';
 import { Hierarchy } from './hierarchy';
 import { InlayHints } from './inlay';
+import { FileMoves } from './moves';
 import { LEGEND, SemanticTokensProvider } from './semantic';
 import { disposeShadows } from './shadow';
 import { Features, manifestCompletion, RenameError } from './features';
@@ -45,6 +46,8 @@ let canWatchFiles = false;
 let canWorkspaceFolders = false;
 let canProgress = false;
 let canRefreshSemantic = false;
+/** The client asks for workspace/willRenameFiles edits before renaming files. */
+let canWillRename = false;
 let canRefreshInlay = false;
 let warnedNoToolchain = false;
 
@@ -81,6 +84,7 @@ const actions = new CodeActions(index, features.resolver);
 const semantic = new SemanticTokensProvider(index, features.resolver);
 const inlay = new InlayHints(index, features.resolver);
 const hierarchy = new Hierarchy(index, features.resolver);
+const moves = new FileMoves(index, features);
 const hub = new DiagnosticsHub(connection);
 const checker = new Checker(hub, tc, () => settings.checkArgs, openText,
     () => documents.all().filter(d => d.uri.startsWith('file:')).map(d => ({ fsPath: uriToPath(d.uri), text: d.getText() })), log);
@@ -148,6 +152,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
     canWorkspaceFolders = !!caps.workspace?.workspaceFolders;
     canProgress = !!caps.window?.workDoneProgress;
     canRefreshSemantic = !!caps.workspace?.semanticTokens?.refreshSupport;
+    canWillRename = !!caps.workspace?.fileOperations?.willRename;
     canRefreshInlay = !!caps.workspace?.inlayHint?.refreshSupport;
     const init = params.initializationOptions as Partial<ServerSettings> | undefined;
     settings = withDefaults(init);
@@ -174,7 +179,18 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
             inlayHintProvider: { resolveProvider: false },
             callHierarchyProvider: true,
             typeHierarchyProvider: true,
-            workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
+            workspace: {
+                workspaceFolders: { supported: true, changeNotifications: true },
+                // Renaming or moving sources updates packages, imports and type names.
+                fileOperations: {
+                    willRename: {
+                        filters: [
+                            { scheme: 'file', pattern: { glob: '**/*.sj', matches: 'file' } },
+                            { scheme: 'file', pattern: { glob: '**/*', matches: 'folder' } },
+                        ],
+                    },
+                },
+            },
         },
         serverInfo: { name: 'superj-language-server', version: '1.1.0' },
     };
@@ -318,6 +334,8 @@ connection.languages.inlayHint.on(p => {
     return f && !isBuildFile(p.textDocument.uri) ? inlay.hints(f, p.range, settings.inlayHints.parameterNames) : [];
 });
 
+connection.workspace.onWillRenameFiles(p => moves.willRename(p.files));
+
 connection.languages.typeHierarchy.onPrepare(p => {
     const f = fileAt(p.textDocument.uri);
     return f && !isBuildFile(p.textDocument.uri) ? hierarchy.prepareType(f, f.doc.offsetAt(p.position)) : null;
@@ -368,7 +386,7 @@ connection.onRenameRequest(p => {
     const f = fileAt(p.textDocument.uri);
     if (!f) return null;
     try {
-        return features.rename(f, f.doc.offsetAt(p.position), p.newName);
+        return features.rename(f, f.doc.offsetAt(p.position), p.newName, canWillRename);
     } catch (e) {
         if (e instanceof RenameError) throw new ResponseError(0, e.message);
         throw e;
