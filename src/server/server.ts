@@ -20,6 +20,7 @@ import { CodeActions, unusedImportDiagnostics } from './actions';
 import { annotate, Checker, DiagnosticsHub, manifestDiagnostics } from './diagnostics';
 import { Hierarchy } from './hierarchy';
 import { InlayHints } from './inlay';
+import { manifestLinks } from './links';
 import { FileMoves } from './moves';
 import { LEGEND, SemanticTokensProvider } from './semantic';
 import { disposeShadows } from './shadow';
@@ -178,6 +179,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
             semanticTokensProvider: { legend: LEGEND, full: true, range: true },
             inlayHintProvider: { resolveProvider: false },
             callHierarchyProvider: true,
+            documentLinkProvider: { resolveProvider: false },
             typeHierarchyProvider: true,
             workspace: {
                 workspaceFolders: { supported: true, changeNotifications: true },
@@ -332,6 +334,11 @@ connection.languages.semanticTokens.onRange(p => {
 connection.languages.inlayHint.on(p => {
     const f = fileAt(p.textDocument.uri);
     return f && !isBuildFile(p.textDocument.uri) ? inlay.hints(f, p.range, settings.inlayHints.parameterNames) : [];
+});
+
+connection.onDocumentLinks(p => {
+    const f = isBuildFile(p.textDocument.uri) ? fileAt(p.textDocument.uri) : undefined;
+    return f ? manifestLinks(f, index) : [];
 });
 
 connection.workspace.onWillRenameFiles(p => moves.willRename(p.files));

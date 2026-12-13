@@ -11,6 +11,7 @@ import { CAPABILITY_NAMES, MANIFEST_KEYS, arrayField } from '../common/manifest'
 import {
     allTypes, CONTEXTUAL_KEYWORDS, KEYWORDS, MemberDecl, memberAt, stripGenerics, tokenize, TypeDecl, typeAt,
 } from '../common/scanner';
+import { CompletionExtras } from './completions';
 import { isArray, lineAround, Resolver, Target } from './resolver';
 import { FileEntry, pathToUri, SymbolIndex, TypeEntry } from './workspace';
 
@@ -131,9 +132,11 @@ export class RenameError extends Error { }
 
 export class Features {
     readonly resolver: Resolver;
+    private extras: CompletionExtras;
 
     constructor(private index: SymbolIndex) {
         this.resolver = new Resolver(index);
+        this.extras = new CompletionExtras(index, this.resolver);
     }
 
     documentSymbols(file: FileEntry): DocumentSymbol[] {
@@ -325,6 +328,11 @@ export class Features {
         if (imp) return this.importCompletions(imp[1]);
         if (/^\s*package\s+[\w.]*$/.test(line)) return this.index.packages().map(p => ({ label: p, kind: CompletionItemKind.Module }));
 
+        // `new Po|`: constructors, with their parameters as snippet placeholders.
+        if (/\bnew\s+[A-Za-z_$]?[\w$]*$/.test(line) && !/\.\s*[\w$]*$/.test(line)) {
+            return CompletionList.create(this.extras.constructors(file, offset, { importEdit: t => this.importEdit(file, t) }), false);
+        }
+
         if (/@\w*$/.test(line)) {
             return ANNOTATIONS.map(a => ({ label: a, kind: CompletionItemKind.Keyword, detail: 'annotation' }));
         }
@@ -342,7 +350,24 @@ export class Features {
             if (pkgItems.length) return pkgItems;
             return this.anyMemberNames();
         }
-        return this.scopeCompletions(file, offset);
+        const scope = this.scopeCompletions(file, offset);
+        // Where a member declaration starts in a class body: override/implement stubs too.
+        scope.items.unshift(...this.extras.overrides(file, offset, line));
+        return scope;
+    }
+
+    /** Whether a type is usable here without an import, and if not, the import to add. */
+    importEdit(file: FileEntry, t: TypeEntry): { visible: boolean; edit?: TextEdit } {
+        const pkg = t.file.decls.packageName;
+        const key = t.decl.qualifiedName;
+        const imported = new Set(file.decls.imports.filter(i => !i.isWildcard).map(i => i.name));
+        const wild = new Set(file.decls.imports.filter(i => i.isWildcard).map(i => i.name));
+        const visible = !pkg || pkg === file.decls.packageName || pkg === 'sj.lang' || imported.has(key) || wild.has(pkg);
+        if (visible) return { visible };
+        // Another type of that name is imported already: importing this one would clash.
+        if ([...imported].some(i => i.endsWith('.' + t.decl.name))) return { visible };
+        const at = importInsertPosition(file);
+        return { visible, edit: TextEdit.insert(at.pos, `${at.prefix}import ${key};${at.suffix}`) };
     }
 
     private importCompletions(typed: string): CompletionItem[] {
@@ -468,9 +493,6 @@ export class Features {
             out.push({ label: k, kind: CompletionItemKind.Keyword, sortText: '3' + k });
         }
         // Types, with auto-import.
-        const importAt = importInsertPosition(file);
-        const imported = new Set(file.decls.imports.map(i => i.name));
-        const wild = new Set(file.decls.imports.filter(i => i.isWildcard).map(i => i.name));
         const names = new Set<string>();
         for (const t of this.index.allTypes()) {
             if (t.decl.outer) continue;
@@ -478,7 +500,7 @@ export class Features {
             const key = t.decl.qualifiedName;
             if (names.has(key)) continue;
             names.add(key);
-            const visible = !pkg || pkg === file.decls.packageName || pkg === 'sj.lang' || imported.has(key) || wild.has(pkg);
+            const { visible, edit } = this.importEdit(file, t);
             const c: CompletionItem = {
                 label: t.decl.name,
                 labelDetails: { description: pkg || undefined },
@@ -487,10 +509,7 @@ export class Features {
                 sortText: (visible ? '2' : '4') + t.decl.name,
                 detail: t.file.origin === 'sdk' ? 'SDK' : undefined,
             };
-            if (!visible) {
-                const clash = [...imported].some(i => i.endsWith('.' + t.decl.name));
-                if (!clash) c.additionalTextEdits = [TextEdit.insert(importAt.pos, `${importAt.prefix}import ${key};${importAt.suffix}`)];
-            }
+            if (edit) c.additionalTextEdits = [edit];
             out.push(c);
         }
         for (const t of allTypes(file.decls)) {

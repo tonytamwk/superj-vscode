@@ -31,7 +31,7 @@ export const MANIFEST_KEYS: [string, string, string][] = [
     ['buildScript', 'String', 'build script'],
 ];
 
-interface StrLit { value: string; start: number; end: number }
+export interface StrLit { value: string; start: number; end: number }
 
 /** The string literals of `static final String[] <key> = { … };`, or undefined when absent. */
 export function arrayField(text: string, key: string): { items: StrLit[]; keyStart: number; open: number; close: number } | undefined {
@@ -57,7 +57,7 @@ export function arrayField(text: string, key: string): { items: StrLit[]; keySta
 }
 
 /** Blank out comments (keeping offsets) so commented-out keys are ignored. */
-function stripComments(text: string): string {
+export function stripComments(text: string): string {
     return text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, s => s.replace(/[^\n]/g, ' '));
 }
 
