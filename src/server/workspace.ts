@@ -50,6 +50,8 @@ export class SymbolIndex {
     private files = new Map<string, FileEntry>();
     private byName = new Map<string, TypeEntry[]>();
     private byQualified = new Map<string, TypeEntry>();
+    /** membersOf results, valid until the index next changes. */
+    private memberCache = new Map<string, { member: MemberDecl; owner: TypeEntry }[]>();
     private dirty = true;
     private extraRoots: string[] = [];
     private generation = 0;
@@ -126,6 +128,7 @@ export class SymbolIndex {
         if (!this.dirty) return;
         this.byName.clear();
         this.byQualified.clear();
+        this.memberCache.clear();
         // Workspace first so its declarations win over same-named SDK stubs.
         const order: Origin[] = ['workspace', 'dependency', 'sdk'];
         for (const o of order) {
@@ -239,6 +242,11 @@ export class SymbolIndex {
 
     /** Members of a type including inherited ones (own declarations shadow inherited). */
     membersOf(t: TypeEntry): { member: MemberDecl; owner: TypeEntry }[] {
+        this.rehash();
+        const key = `${t.file.uri}#${t.decl.qualifiedName}#${t.decl.start}`;
+        // Any change to a file marks the index dirty, and rehash() empties the cache.
+        const hit = this.memberCache.get(key);
+        if (hit) return hit;
         const out: { member: MemberDecl; owner: TypeEntry }[] = [];
         const seen = new Set<string>();
         for (const owner of [t, ...this.supertypes(t)]) {
@@ -249,6 +257,7 @@ export class SymbolIndex {
                 out.push({ member: m, owner });
             }
         }
+        this.memberCache.set(key, out);
         return out;
     }
 

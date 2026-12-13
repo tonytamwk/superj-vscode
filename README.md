@@ -10,6 +10,7 @@ Language support for [SuperJ](https://superj.dev), a stripped-down Java dialect 
 | Structure view, breadcrumbs | Outline view, breadcrumbs, Go to Symbol in File / Workspace |
 | Completion (keywords, in-scope names, members by receiver type, imports, SDK) | Completion of locals, fields, members by inferred receiver type (chains, `this`, `super`, `new X()`, arrays), types from the workspace and the SDK with **auto-import**, `import` paths, annotations, plus snippets |
 | Go to declaration, find usages | Go to Definition, Go to Implementation, Go to Type Definition, Hover (signature + `// doc:` comments), Find All References, highlight, Rename, Signature Help |
+| Semantic highlighting, parameter hints | Semantic highlighting (types, interfaces, enums, structs, type parameters, fields, enum constants, parameters, locals, methods, packages; static, final and SDK modifiers) and parameter-name inlay hints at call sites |
 | Quick fixes, optimize imports | "Did you mean" fixes for misspelled classes, methods and variables, Add import / static import, Insert missing `;`, unused imports faded with Remove, **Organize Imports** |
 | Annotator / diagnostics | `superj check` on save (whole Build.sj project, or the single file) with errors and warnings in the editor and Problems panel; claim-layer errors (`E_CAP_DENIED`, `E_ARCH_DENIED`, `E_IMPURE`, …) are tagged |
 | Build.sj manifest annotator | `capabilities` / `architecture` validation (known capability names, key/value pairs, complete-or-absent architecture), dependency path checks, manifest-key and capability completion |
@@ -48,6 +49,7 @@ It reads the `superj` configuration section (`sjHome`, `superjPath`, `checkOnSav
 | `superj.checkOnType` | `true` | check unsaved edits when typing pauses |
 | `superj.checkOnTypeDelay` | `500` | milliseconds without typing before that check |
 | `superj.checkArgs` | `[]` | extra `superj check` flags, e.g. `--warn-alloc-in-loop` |
+| `superj.inlayHints.parameterNames` | `literals` | parameter-name hints: `none`, `literals`, `all` |
 | `superj.runArgs` | `[]` | program arguments for Run/Debug |
 
 ## How runs work

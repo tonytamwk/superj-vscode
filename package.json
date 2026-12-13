@@ -309,6 +309,21 @@
           },
           "default": [],
           "markdownDescription": "Program arguments used by **Run SuperJ File** (passed after `--`)."
+        },
+        "superj.inlayHints.parameterNames": {
+          "type": "string",
+          "enum": [
+            "none",
+            "literals",
+            "all"
+          ],
+          "default": "literals",
+          "enumDescriptions": [
+            "No parameter-name hints.",
+            "Hints for literal arguments only (`dist2(5)` → `dist2(o: 5)`).",
+            "Hints for every argument, unless it already names the parameter."
+          ],
+          "markdownDescription": "Show parameter names at call sites as inlay hints. VS Code's `editor.inlayHints.enabled` also applies."
         }
       }
     }

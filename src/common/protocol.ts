@@ -51,4 +51,8 @@ export interface ServerSettings {
     /** Milliseconds of no typing before that check runs. */
     checkOnTypeDelay: number;
     checkArgs: string[];
+    inlayHints: {
+        /** Parameter-name hints at call sites: none, only for literal arguments, or all. */
+        parameterNames: 'none' | 'literals' | 'all';
+    };
 }

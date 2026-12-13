@@ -501,42 +501,62 @@ const NOT_A_TYPE = new Set([
  * that precede the offset (Java scoping; a local declared below the caret is not visible).
  */
 export function scanLocals(text: string, m: MemberDecl, offset: number): LocalVar[] {
-    const out: LocalVar[] = [];
+    return visibleLocals(scanLocalScopes(text, m), offset);
+}
+
+/** The entries of `scanLocalScopes` in scope at `offset`. */
+export function visibleLocals(scopes: LocalScope[], offset: number): LocalVar[] {
+    return scopes.filter(l => l.isParam || (l.offset < offset && offset <= l.end));
+}
+
+/** A parameter or local, with the offset where its scope ends. */
+export interface LocalScope extends LocalVar { end: number }
+
+/**
+ * Every parameter and local of method `m`, each with its scope's end: one pass over the body,
+ * so callers asking about many offsets in one method need not rescan it.
+ */
+export function scanLocalScopes(text: string, m: MemberDecl): LocalScope[] {
+    const all: LocalScope[] = [];
+    const bodyEnd = m.bodyEnd ?? m.end;
     // Parameters.
     for (const p of splitTopLevel(m.params)) {
         const mm = /([A-Za-z_$][\w$]*)\s*(?:\[\s*\])*\s*$/.exec(p);
         if (!mm) continue;
         const typ = p.slice(0, mm.index).replace(/\b(final|local)\b/g, '').replace(/@\w+/g, '').trim();
-        out.push({ name: mm[1], type: stripGenerics(typ).replace(/\.\.\.$/, '[]'), offset: m.start, isParam: true });
+        all.push({ name: mm[1], type: stripGenerics(typ).replace(/\.\.\.$/, '[]'), offset: m.start, isParam: true, end: bodyEnd });
     }
-    if (m.bodyStart === undefined) return out;
-    // Tokenize the whole body (declarations need their lookahead), but only declarations that
-    // start before the caret count.
+    if (m.bodyStart === undefined) return all;
     const toks = tokenize(text, m.bodyStart, m.bodyEnd ?? text.length);
-    let limit = toks.findIndex(t => t.start >= offset);
-    if (limit < 0) limit = toks.length;
-    // scope stack of out-lengths at each `{`
+    // Locals currently in scope; leaving a scope sets their end.
+    const live: LocalScope[] = [];
+    const truncate = (n: number, end: number) => { while (live.length > n) live.pop()!.end = end; };
+    const declare = (name: string, type: string, offset: number) => {
+        const l: LocalScope = { name, type, offset, isParam: false, end: bodyEnd };
+        all.push(l);
+        live.push(l);
+    };
+    // scope stack of live-lengths at each `{`
     const scopes: number[] = [];
     // `for (…)` / `catch (…)` / `try (…)` declare into the statement that follows: the header's
     // variables belong to the next block, so its scope starts before them.
     const parens: { headerOf?: string; mark: number }[] = [];
     let pendingMark: number | undefined;
-    for (let i = 0; i < limit; i++) {
+    for (let i = 0; i < toks.length; i++) {
         const t = toks[i];
-        if (t.text === '{') { scopes.push(pendingMark ?? out.length); pendingMark = undefined; continue; }
-        if (t.text === '}') { const n = scopes.pop(); if (n !== undefined) out.length = n; continue; }
+        if (t.text === '{') { scopes.push(pendingMark ?? live.length); pendingMark = undefined; continue; }
+        if (t.text === '}') { const n = scopes.pop(); if (n !== undefined) truncate(n, t.start); continue; }
         if (t.text === '(') {
             const kw = toks[i - 1]?.text;
-            parens.push({ headerOf: ['for', 'catch', 'try'].includes(kw) ? kw : undefined, mark: out.length });
+            parens.push({ headerOf: ['for', 'catch', 'try'].includes(kw) ? kw : undefined, mark: live.length });
             continue;
         }
         if (t.text === ')') {
             const p = parens.pop();
             if (p?.headerOf) {
                 if (toks[i + 1]?.text === '{') pendingMark = p.mark;
-                else if (i + 1 < limit) {
-                    // Single-statement body: the header's variables die at its end. Approximate
-                    // that by keeping them only while the caret is still inside the statement.
+                else if (i + 1 < toks.length) {
+                    // Single-statement body: the header's variables die at its end.
                     let k = i + 1, d = 0;
                     for (; k < toks.length; k++) {
                         const x = toks[k].text;
@@ -544,7 +564,11 @@ export function scanLocals(text: string, m: MemberDecl, offset: number): LocalVa
                         else if (x === ')' || x === '}' || x === ']') d--;
                         else if (x === ';' && d === 0) break;
                     }
-                    if (k < limit) out.length = p.mark;
+                    if (k < toks.length) {
+                        const end = toks[k].start;
+                        for (let j = p.mark; j < live.length; j++) live[j].end = end;
+                        live.length = p.mark;
+                    }
                 }
             }
             continue;
@@ -575,9 +599,8 @@ export function scanLocals(text: string, m: MemberDecl, offset: number): LocalVa
         const after = toks[j + 1];
         if (!nameTok || nameTok.kind !== 'ident') continue;
         if (!after || !['=', ';', ',', ':', ')'].includes(after.text)) continue;
-        // `a = b;` where `a` is an existing variable looks like `Type name =`? No: that needs two idents.
         const typ = stripGenerics(text.slice(t.start, toks[j - 1].end));
-        out.push({ name: nameTok.text, type: typ, offset: nameTok.start, isParam: false });
+        declare(nameTok.text, typ, nameTok.start);
         // Further declarators: `int a = 1, b = 2;`
         let k = j + 1;
         let depth = 0;
@@ -586,13 +609,13 @@ export function scanLocals(text: string, m: MemberDecl, offset: number): LocalVa
             if (x === '(' || x === '{' || x === '[') depth++;
             else if (x === ')' || x === '}' || x === ']') { if (depth === 0) break; depth--; }
             else if (x === ';' && depth === 0) break;
-            else if (x === ',' && depth === 0 && k + 1 < limit && toks[k + 1]?.kind === 'ident' && ['=', ';', ','].includes(toks[k + 2]?.text ?? '')) {
-                out.push({ name: toks[k + 1].text, type: typ, offset: toks[k + 1].start, isParam: false });
+            else if (x === ',' && depth === 0 && toks[k + 1]?.kind === 'ident' && ['=', ';', ','].includes(toks[k + 2]?.text ?? '')) {
+                declare(toks[k + 1].text, typ, toks[k + 1].start);
             }
         }
         i = j;
     }
-    return out;
+    return all;
 }
 
 /** Line/column helper for raw offsets. */
