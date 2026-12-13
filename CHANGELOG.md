@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+* Completion ranks items of the expected type first: in a declaration or assignment, a call argument, a `return`, a condition or a comparison, locals, fields, methods, `true`/`false` and constructors of that type (or a subtype) lead the list, then numeric widenings and `null`. The best match is preselected.
+* Completion no longer offers a variable inside its own initializer (`int n = |`), and lists `Object`'s members after the class's own.
+
 ## 1.1.1
 
 * Fixed: Find References and the reference counts above a class listed its constructors as references.
