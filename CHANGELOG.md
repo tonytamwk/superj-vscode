@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.2
 
 * Completion ranks items of the expected type first: in a declaration or assignment, a call argument, a `return`, a condition or a comparison, locals, fields, methods, `true`/`false` and constructors of that type (or a subtype) lead the list, then numeric widenings and `null`. The best match is preselected.
 * In SuperJ files, Tab moves between snippet placeholders (`fori`, constructor completions, override stubs) instead of accepting a suggestion: suggestions no longer open by themselves inside a placeholder (`editor.suggest.snippetsPreventQuickSuggestions` defaults to `true` for SuperJ; Ctrl+Space still opens them).
