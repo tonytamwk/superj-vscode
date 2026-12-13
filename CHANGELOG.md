@@ -5,6 +5,8 @@
 * Editor intelligence now runs in a SuperJ language server (`out/server.js`) instead of the extension host. Completion, go to definition, hover, references, highlights, rename, signature help, outline, workspace symbols, the Run/Debug CodeLens, `superj check` diagnostics, editor checks and Build.sj validation and completion are served over LSP. The server can also be used from other LSP editors (`node out/server.js --stdio`).
 * Semantic highlighting: types (class, interface, enum, struct), type parameters, fields, enum constants, parameters, locals, methods and packages, with static, readonly (final) and SDK modifiers. Shows in themes with semantic highlighting, such as Dark+ and Dark Modern.
 * Parameter-name inlay hints at call sites (`superj.inlayHints.parameterNames`: `none`, `literals` (default), `all`).
+* Renaming or moving `.sj` files and folders updates package declarations, imports (wildcards included), fully qualified names and the type named after a renamed file, and adds imports the move makes necessary.
+* Fixed: Rename Symbol on a class named after its file failed in VS Code (the text edits were dropped after the file rename), and did not rename its constructors.
 * Type hierarchy (supertypes, subtypes) and call hierarchy (incoming and outgoing calls, constructors included).
 * Quick fixes: "Change to …" for misspelled classes, methods and variables; Add import / Add static import; Insert a missing `;`. Unused and repeated imports are shown faded, with Remove fixes, and **Organize Imports** sorts and cleans the import block.
 * Go to Implementation (subtypes of a type, overrides of a method) and Go to Type Definition.
