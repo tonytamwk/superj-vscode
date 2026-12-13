@@ -7,6 +7,7 @@ import {
 } from 'vscode-languageserver';
 import { allTypes, ImportDecl, memberAt, tokenize, typeAt } from '../common/scanner';
 import { Creator } from './create';
+import { Lint, LintData, removeEdit } from './lint';
 import { classify, FixData } from './diagnostics';
 import { importInsertPosition } from './features';
 import { Resolver } from './resolver';
@@ -133,7 +134,7 @@ export function similar(name: string, candidates: Iterable<string>): string[] {
 export class CodeActions {
     private creator: Creator;
 
-    constructor(private index: SymbolIndex, private resolver: Resolver) {
+    constructor(private index: SymbolIndex, private resolver: Resolver, private lint: Lint) {
         this.creator = new Creator(index, resolver);
     }
 
@@ -162,7 +163,7 @@ export class CodeActions {
     private fixesFor(file: FileEntry, d: Diagnostic): CodeAction[] {
         // VS Code can pass a diagnostic without the data it was published with (when a check
         // republishes diagnostics mid-request): read the message again, as publishing did.
-        const data = (d.data as FixData | UnusedImportData | undefined)
+        const data = (d.data as FixData | UnusedImportData | LintData | undefined)
             ?? (d.code === 'unused-import' ? { kind: 'unusedImport', name: '' } satisfies UnusedImportData : classify(d.message));
         if (!data) return [];
         const offset = file.doc.offsetAt(d.range.start);
@@ -180,6 +181,24 @@ export class CodeActions {
                 return [this.action(file, `Insert '${data.token}'`, [TextEdit.insert(d.range.end, data.token)], d, true)];
             case 'missingMethods':
                 return this.creator.implementMissing(file, d);
+            case 'unknownField': {
+                const owner = this.index.byQualifiedName(data.owner) ?? this.index.resolveType(data.owner, file.decls, typeAt(file.decls, offset));
+                if (!owner) return [];
+                const names = this.index.membersOf(owner).filter(x => x.member.kind === 'field' || x.member.kind === 'enumConstant').map(x => x.member.name);
+                const out = similar(data.name, names).map(n => this.action(file, `Change to '${n}'`, replace(n), d));
+                if (out.length) out[0].isPreferred = true;
+                out.push(...this.creator.createFieldIn(file, d, data.name, owner));
+                return out;
+            }
+            case 'unusedDeclaration': {
+                // Recompute: the published span may be older than the text.
+                const now = this.lint.diagnostics(file).find(x => x.code === 'unused-declaration'
+                    && x.range.start.line === d.range.start.line && x.range.start.character === d.range.start.character);
+                const cur = now?.data as LintData | undefined;
+                if (cur?.kind !== 'unusedDeclaration' || !cur.remove) return [];
+                const noun = { field: 'field', method: 'method', local: 'variable', parameter: 'parameter' }[cur.what];
+                return [this.action(file, `Remove ${noun} '${cur.name}'`, [removeEdit(file, cur.remove)], d, true)];
+            }
             case 'unresolvedClass': {
                 const out: CodeAction[] = [];
                 const simple = data.name.split('.').pop()!;

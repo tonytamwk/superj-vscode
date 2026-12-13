@@ -14,6 +14,8 @@ export interface ResolvedType {
     entry?: TypeEntry;
     /** A type name used as a receiver: static members only. */
     isStatic: boolean;
+    /** Where `text` was written, to resolve its element type (`a[i]`) in the same scope. */
+    scope?: { file: FileEntry; from?: TypeDecl };
 }
 
 export type Target =
@@ -81,7 +83,7 @@ export class Resolver {
 
     private typed(text: string, file: FileEntry, from?: TypeDecl, isStatic = false): ResolvedType {
         text = normType(text);
-        return { text, entry: this.typeEntry(text, file, from), isStatic };
+        return { text, entry: this.typeEntry(text, file, from), isStatic, scope: { file, from } };
     }
 
     entryForDecl(file: FileEntry, t: TypeDecl): TypeEntry {
@@ -204,7 +206,8 @@ export class Resolver {
     private index1(t: ResolvedType, n: number, file: FileEntry, from?: TypeDecl): ResolvedType {
         let text = t.text;
         for (let i = 0; i < n; i++) text = elementType(text);
-        return this.typed(text, file, from);
+        // A field declared elsewhere: its element type means what it means there.
+        return this.typed(text, t.scope?.file ?? file, t.scope ? t.scope.from : from);
     }
 
     /** What the identifier at `offset` in `file` refers to. */

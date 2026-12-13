@@ -115,6 +115,28 @@ export class Creator {
         return out;
     }
 
+    /** `recv.name` where recv's type has no such field: create it in that type. */
+    createFieldIn(file: FileEntry, d: Diagnostic, name: string, owner: TypeEntry): CodeAction[] {
+        if (owner.file.origin !== 'workspace') return [];
+        const toks = tokenize(file.text);
+        const i = this.tokenAt(toks, file.doc.offsetAt(d.range.start), name);
+        if (i < 0 || toks[i - 1]?.text !== '.') return [];
+        const offset = toks[i].start;
+        const recv = this.resolver.resolveChain(file, toks, i - 1, offset);
+        const type = this.expectedType(file, toks, this.chainStart(toks, i), i, offset) ?? 'int';
+        const isStatic = !!recv?.isStatic;
+        const t = owner.decl;
+        const { indent } = this.memberIndent(owner.file, t);
+        const fields = t.members.filter(m => m.kind === 'field');
+        const at = fields.length
+            ? Position.create(owner.file.doc.positionAt(fields[fields.length - 1].end).line + 1, 0)
+            : Position.create(owner.file.doc.positionAt(t.bodyStart).line + 1, 0);
+        const vis = owner.file === file ? 'private ' : '';
+        return [this.action(`Create field '${name}' in '${t.name}'`, {
+            [owner.file.uri]: [TextEdit.insert(at, `${indent}${vis}${isStatic ? 'static ' : ''}${type} ${name};\n${fields.length ? '' : '\n'}`)],
+        }, d)];
+    }
+
     // -----------------------------------------------------------------------------------------
     // Create class / interface
 

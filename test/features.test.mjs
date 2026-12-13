@@ -571,3 +571,114 @@ test('a declaration\'s own variable is not offered in its initializer, but earli
     assert.ok(vars.includes('a'));
     assert.ok(!vars.includes('b'));
 });
+
+// ---------------------------------------------------------------------------------------------
+// Editor lint: unknown fields, unused declarations
+
+/** Open `text` at `rel` and wait for the server's editor diagnostics with `code`. */
+async function lint(rel, text, code) {
+    c.open(rel, text);
+    await c.waitFor(() => c.diags(rel).some(x => x.code === code) || null, 1500).catch(() => { });
+    return c.diags(rel).filter(x => x.code === code);
+}
+async function fixesFor(rel, d) {
+    return c.request('textDocument/codeAction', { textDocument: { uri: c.uri(rel) }, range: d.range, context: { diagnostics: [d], only: ['quickfix'] } });
+}
+
+const LINT1 = `package app;
+
+class Base { int inherited; }
+
+class Crate extends Base {
+    int counts;
+    static int LIMIT;
+    static class Inner { }
+}
+
+class Lint1 {
+    int own;
+    void f(Crate m, Crate[] boxes, String s) {
+        m.count = 5;
+        m.counts = 1;
+        m.inherited = 2;
+        boxes[0].count = 3;
+        Crate.LIMIT = 4;
+        Crate.Inner in = null;
+        this.own = boxes.length;
+        s.whatever = 1;
+    }
+}
+`;
+
+test('an unknown field is warned about only where the receiver type is certain, with fixes', async () => {
+    const rel = 'app/src/app/Lint1.sj', text = LINT1;
+    const ds = await lint(rel, text, 'unknown-field');
+    // m.count and boxes[0].count; not existing, inherited, static, nested, array length, or SDK types.
+    assert.deepEqual(ds.map(d => [d.range.start.line, d.message]), [[13, "no field 'count' in 'Crate'"], [16, "no field 'count' in 'Crate'"]]);
+    assert.equal(ds[0].severity, 2);
+    const fixes = await fixesFor(rel, ds[0]);
+    assert.deepEqual(fixes.map(f => f.title), ["Change to 'counts'", "Create field 'count' in 'Crate'"]);
+    const created = applyEdits(text, fixes[1].edit.changes[c.uri(rel)]);
+    assert.match(created, /static int LIMIT;\n    private int count;\n    static class Inner/);
+});
+
+test('the compiler\'s E_NO_FIELD error gets the same fixes', async () => {
+    const rel = 'app/src/app/Lint1.sj', text = LINT1;
+    const at = pos(text, 'count = 5');
+    const d = { range: { start: at, end: { line: at.line, character: at.character + 5 } }, severity: 1, source: 'superj', code: 'E_NO_FIELD', message: "no field 'count' in class 'Crate'" };
+    const fixes = await fixesFor(rel, d);
+    assert.deepEqual(fixes.map(f => f.title), ["Change to 'counts'", "Create field 'count' in 'Crate'"]);
+});
+
+test('unused private members, locals and private-method parameters are greyed out', async () => {
+    const rel = 'app/src/app/Lint2.sj';
+    const text = `package app;
+
+class Lint2 {
+    private int unusedField = 3;
+    private int usedField;
+    public int publicField;
+    private int _ignored;
+
+    private void helper(int used, int spare) {
+        int scratch = 1;
+        int read = usedField + used;
+        System.out.println(read);
+        for (String item : new String[0]) { }
+        try { } catch (Exception e) { }
+        int tag = compute();
+    }
+
+    private int compute() { return 1; }
+    private int callback(int x) { return 0; }
+    public void api(int notChecked) { Runnable r = this::callback; }
+}
+`;
+    const ds = await lint(rel, text, 'unused-declaration');
+    const msgs = ds.map(d => d.message).sort();
+    assert.deepEqual(msgs, [
+        "Local variable 'item' is never used",
+        "Local variable 'r' is never used",
+        "Local variable 'scratch' is never used",
+        "Local variable 'tag' is never used",
+        "Parameter 'spare' is never used",
+        "Private field 'unusedField' is never used",
+        "Private method 'helper(int used, int spare)' is never used",
+    ]);
+    assert.ok(ds.every(d => d.severity === 4 && d.tags?.[0] === 1));
+
+    const titles = async name => (await fixesFor(rel, ds.find(d => d.message.includes(`'${name}`)))).map(f => f.title);
+    const fix = async name => (await fixesFor(rel, ds.find(d => d.message.includes(`'${name}`))))[0];
+    // Removable: a constant initializer, a whole method. Not: a call initializer, a loop variable, a parameter.
+    assert.deepEqual(await titles('unusedField'), ["Remove field 'unusedField'"]);
+    assert.deepEqual(await titles('scratch'), ["Remove variable 'scratch'"]);
+    assert.deepEqual(await titles('tag'), []);
+    assert.deepEqual(await titles('item'), []);
+    assert.deepEqual(await titles('spare'), []);
+    const noField = applyEdits(text, (await fix('unusedField')).edit.changes[c.uri(rel)]);
+    assert.match(noField, /class Lint2 \{\n    private int usedField;/);
+    const noLocal = applyEdits(text, (await fix('scratch')).edit.changes[c.uri(rel)]);
+    assert.match(noLocal, /spare\) \{\n        int read =/);
+    const noMethod = applyEdits(text, (await fix('helper')).edit.changes[c.uri(rel)]);
+    assert.match(noMethod, /private int _ignored;\n\n    private int compute\(\)/);
+});
