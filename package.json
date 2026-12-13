@@ -163,7 +163,7 @@
       },
       {
         "command": "superj.newFile",
-        "title": "New SuperJ Class\u2026",
+        "title": "New SuperJ Class…",
         "category": "SuperJ"
       },
       {
@@ -311,7 +311,7 @@
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.90.0",
-    "@vscode/vsce": "^3.2.0",
+    "@vscode/vsce": "^4.1.1",
     "typescript": "^5.6.0"
   }
 }
