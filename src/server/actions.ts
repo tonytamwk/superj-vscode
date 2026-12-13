@@ -7,7 +7,7 @@ import {
 } from 'vscode-languageserver';
 import { allTypes, ImportDecl, memberAt, tokenize, typeAt } from '../common/scanner';
 import { Creator } from './create';
-import { FixData } from './diagnostics';
+import { classify, FixData } from './diagnostics';
 import { importInsertPosition } from './features';
 import { Resolver } from './resolver';
 import { FileEntry, SymbolIndex } from './workspace';
@@ -160,7 +160,10 @@ export class CodeActions {
     }
 
     private fixesFor(file: FileEntry, d: Diagnostic): CodeAction[] {
-        const data = d.data as FixData | UnusedImportData | undefined;
+        // VS Code can pass a diagnostic without the data it was published with (when a check
+        // republishes diagnostics mid-request): read the message again, as publishing did.
+        const data = (d.data as FixData | UnusedImportData | undefined)
+            ?? (d.code === 'unused-import' ? { kind: 'unusedImport', name: '' } satisfies UnusedImportData : classify(d.message));
         if (!data) return [];
         const offset = file.doc.offsetAt(d.range.start);
         const replace = (name: string) => [TextEdit.replace(d.range, name)];

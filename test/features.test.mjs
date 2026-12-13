@@ -517,3 +517,15 @@ test('references without declarations leave out constructors; with them, include
     assert.ok(!inPoint(await ask(false)).includes(ctorLine), 'constructor listed as a reference');
     assert.ok(inPoint(await ask(true)).includes(ctorLine), 'constructor missing with declarations');
 });
+
+test('quick fixes work for a diagnostic that arrives without its data', async () => {
+    // VS Code can drop `data` when diagnostics are republished during the request.
+    const rel = 'app/src/app/NoData.sj';
+    const text = 'package app;\n\nimport sj.util.ArrayList;\n\nclass NoData {\n    void f(Point p) {\n        int d = p.dst2(p);\n    }\n}\n';
+    c.open(rel, text);
+    const ask = d => c.request('textDocument/codeAction', { textDocument: { uri: c.uri(rel) }, range: d.range, context: { diagnostics: [d], only: ['quickfix'] } });
+    const typo = { range: { start: pos(text, 'dst2'), end: pos(text, 'dst2', 4) }, severity: 1, source: 'superj', message: "cannot find symbol: method 'dst2' in 'Point'" };
+    assert.ok((await ask(typo)).some(a => a.title === "Change to 'dist2'"));
+    const unused = { range: { start: pos(text, 'import sj'), end: pos(text, 'ArrayList;', 10) }, severity: 4, source: 'superj', code: 'unused-import', message: "Unused import 'sj.util.ArrayList'" };
+    assert.ok((await ask(unused)).some(a => a.title === 'Remove unused import'));
+});
