@@ -682,3 +682,38 @@ class Lint2 {
     const noMethod = applyEdits(text, (await fix('helper')).edit.changes[c.uri(rel)]);
     assert.match(noMethod, /private int _ignored;\n\n    private int compute\(\)/);
 });
+
+test('package-private members unused anywhere in their package are greyed out', async () => {
+    const other = 'app/src/app/PkgUser.sj';
+    c.open(other, 'package app;\n\nclass PkgUser {\n    int go() { return PkgOwn.usedElsewhere(); }\n}\n');
+    const rel = 'app/src/app/PkgOwn.sj';
+    const text = `package app;
+
+class PkgBase { void hook() { } }
+
+class PkgOwn extends PkgBase {
+    static int usedElsewhere() { return 1; }
+    static int unusedHelper() { return 2; }
+    int unusedCount;
+    public int publicOne;
+    protected int protectedOne;
+    void hook() { }
+    @Test static void testSomething() { }
+    static void main(String[] args) { }
+    byte p000, p001;
+}
+
+class PkgPad { long pad1; int lhsPaddingField; }
+interface PkgApi { void call(); }
+`;
+    const ds = (await lint(rel, text, 'unused-declaration')).filter(d => d.message.includes('in package'));
+    assert.deepEqual(ds.map(d => d.message).sort(), [
+        "Field 'lhsPaddingField' is never used in package 'app'",
+        "Field 'unusedCount' is never used in package 'app'",
+        "Method 'unusedHelper()' is never used in package 'app'",
+    ]);
+    // Removing the other file's use makes usedElsewhere unused too.
+    c.change(other, 'package app;\n\nclass PkgUser { }\n');
+    const later = await c.waitFor(() => c.diags(rel).some(d => d.message.includes("'usedElsewhere()'")) || null, 3000);
+    assert.ok(later);
+});

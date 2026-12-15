@@ -5,7 +5,7 @@
 // Both err on the side of silence: a warning only when the server is sure.
 
 import { Diagnostic, DiagnosticSeverity, DiagnosticTag, Range, TextEdit } from 'vscode-languageserver';
-import { allTypes, MemberDecl, scanLocalScopes, Token, tokenize } from '../common/scanner';
+import { allTypes, MemberDecl, scanLocalScopes, Token, tokenize, TypeDecl } from '../common/scanner';
 import { danglingDot, isArray, Resolver } from './resolver';
 import { FileEntry, SymbolIndex, TypeEntry } from './workspace';
 
@@ -17,7 +17,35 @@ export type LintData =
 const INTENTIONAL = /^(_\w*|ignored?|unused)$/;
 
 export class Lint {
+    /** Identifier counts per file, kept while the file's text is unchanged. */
+    private names = new Map<string, { text: string; counts: Map<string, number> }>();
+
     constructor(private index: SymbolIndex, private resolver: Resolver) { }
+
+    private nameCounts(f: FileEntry, toks?: Token[]): Map<string, number> {
+        const hit = this.names.get(f.uri);
+        if (hit && hit.text === f.text) return hit.counts;
+        const counts = new Map<string, number>();
+        for (const t of toks ?? tokenize(f.text)) if (t.kind === 'ident') counts.set(t.text, (counts.get(t.text) ?? 0) + 1);
+        this.names.set(f.uri, { text: f.text, counts });
+        return counts;
+    }
+
+    /**
+     * A package-private member can only be used in its package: unused when its name occurs
+     * nowhere else in the package's workspace files (sources and tests alike).
+     */
+    private usedInPackage(file: FileEntry, name: string): boolean {
+        if ((this.nameCounts(file).get(name) ?? 0) > 1) return true;
+        return this.index.allFiles().some(f => f !== file && f.uri !== file.uri && f.origin === 'workspace'
+            && f.decls.packageName === file.decls.packageName && f.text.includes(name) && (this.nameCounts(f).get(name) ?? 0) > 0);
+    }
+
+    /** A member a supertype also declares: an override, called through the supertype. */
+    private overrides(file: FileEntry, t: TypeDecl, name: string): boolean {
+        const e = this.resolver.entryForDecl(file, t);
+        return this.index.membersOf(e).some(x => x.owner.decl !== t && x.member.name === name);
+    }
 
     diagnostics(file: FileEntry): Diagnostic[] {
         if (file.origin !== 'workspace') return [];
@@ -75,6 +103,7 @@ export class Lint {
 
     private unused(file: FileEntry, toks: Token[]): Diagnostic[] {
         const out: Diagnostic[] = [];
+        this.nameCounts(file, toks);
         // How often each name occurs, and where, for the private-member checks.
         const occurrences = new Map<string, number[]>();
         for (const t of toks) {
@@ -86,8 +115,18 @@ export class Lint {
         const usedElsewhere = (name: string, declAt: number) => (occurrences.get(name) ?? []).some(o => o !== declAt);
 
         for (const t of allTypes(file.decls)) {
+            const packageScoped = t.kind !== 'interface';
             for (const m of t.members) {
-                if (m.modifiers.includes('private') && !INTENTIONAL.test(m.name)) {
+                const packagePrivate = packageScoped && !['private', 'public', 'protected', 'native'].some(x => m.modifiers.includes(x));
+                if (packagePrivate && (m.kind === 'field' || m.kind === 'method') && !INTENTIONAL.test(m.name) && !isPadding(t, m)
+                    && !(m.kind === 'method' && (m.name === 'main' || m.annotations.some(a => a === 'Test' || a === 'Ignore')))
+                    && !this.usedInPackage(file, m.name) && !this.overrides(file, t, m.name)) {
+                    const what = m.kind === 'field' ? 'Field' : 'Method';
+                    const label = m.kind === 'field' ? m.name : `${m.name}(${m.params})`;
+                    const remove = m.kind === 'field' ? this.removableField(file, toks, m) : this.memberSpan(file, m);
+                    out.push(this.unusedDiag(file, m.nameStart, m.name, m.kind === 'field' ? 'field' : 'method', `${what} '${label}' is never used in package '${file.decls.packageName || '(default)'}'`, remove));
+                }
+                if (m.modifiers.includes('private') && !INTENTIONAL.test(m.name) && !isPadding(t, m)) {
                     if (m.kind === 'field' && !usedElsewhere(m.name, m.nameStart)) {
                         out.push(this.unusedDiag(file, m.nameStart, m.name, 'field', `Private field '${m.name}' is never used`, this.removableField(file, toks, m)));
                     } else if (m.kind === 'method' && !usedElsewhere(m.name, m.nameStart)) {
@@ -192,6 +231,11 @@ export class Lint {
         if (doc) start = doc.index;
         return lineSpan(file.text, start, m.end);
     }
+}
+
+/** Cache-line padding (`byte p000, p001, …;` in `…Padding` classes): unused on purpose. */
+function isPadding(t: TypeDecl, m: MemberDecl): boolean {
+    return m.kind === 'field' && (/padding/i.test(t.name) || /^(p|pad|padding)_?\d+$/i.test(m.name));
 }
 
 /** Whole lines from start's line to end's line when nothing else shares them; else the span. */
