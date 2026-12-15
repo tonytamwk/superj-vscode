@@ -93,7 +93,24 @@ export class Checker {
         private openText: (uri: string) => string | undefined,
         private openDocuments: () => { fsPath: string; text: string }[],
         private log: (msg: string) => void,
+        /** Simple and qualified names of the classes under a project's `test/support/`. */
+        private supportTypes: (projectRoot: string) => Set<string> = () => new Set(),
     ) { }
+
+    /**
+     * \`superj check\` compiles // UNIT suites without the \`test/support/\` library layer that
+     * \`superj test\` gives them (toolchain 1.3.12073), so each use of a support class is a false
+     * "cannot find class". Drop those, in the project's test files only.
+     */
+    private withoutSupportGaps(root: string, file: string, diags: Diagnostic[]): Diagnostic[] {
+        if (!file.startsWith(path.join(root, 'test') + path.sep)) return diags;
+        const names = this.supportTypes(root);
+        if (!names.size) return diags;
+        return diags.filter(d => {
+            const m = /^cannot find class '([\w$.]+)'$/.exec(d.message);
+            return !(m && names.has(m[1]));
+        });
+    }
 
     /**
      * Check the Build.sj project holding `uri`, or the single file when there is none. With
@@ -161,6 +178,11 @@ export class Checker {
                 this.log(`$ superj ${args.join(' ')}   (in ${cwd})\n${text.trim()}`);
             }
             const byFile = new Map<string, Diagnostic[]>();
+            if (project) {
+                const kept = parsed.filter(p => this.withoutSupportGaps(project.root, p.file, [p.diag]).length);
+                parsed.length = 0;
+                parsed.push(...kept);
+            }
             for (const p of parsed) {
                 const list = byFile.get(p.file) ?? [];
                 list.push(p.diag);

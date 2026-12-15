@@ -204,13 +204,13 @@ export class CodeActions {
                 const simple = data.name.split('.').pop()!;
                 const at = importInsertPosition(file);
                 const have = new Set(file.decls.imports.map(i => i.name));
-                for (const t of this.index.allTypes()) {
+                for (const t of this.index.visibleTypes(file)) {
                     if (t.decl.name !== simple || t.decl.outer || have.has(t.decl.qualifiedName)) continue;
                     if (t.file.uri === file.uri) continue;
                     out.push(this.action(file, `Import '${t.decl.qualifiedName}'`,
                         [TextEdit.insert(at.pos, `${at.prefix}import ${t.decl.qualifiedName};${at.suffix}`)], d, out.length === 0));
                 }
-                const names = [...this.index.allTypes().filter(t => !t.decl.outer).map(t => t.decl.name), ...allTypes(file.decls).map(t => t.name)];
+                const names = [...this.index.visibleTypes(file).filter(t => !t.decl.outer).map(t => t.decl.name), ...allTypes(file.decls).map(t => t.name)];
                 for (const n of similar(simple, names)) out.push(this.action(file, `Change to '${n}'`, replace(n), d));
                 out.push(...this.creator.createType(file, d, data.name));
                 return out;
@@ -228,7 +228,7 @@ export class CodeActions {
                     // A static method of that name elsewhere: import it.
                     const at = importInsertPosition(file);
                     const seen = new Set<string>();
-                    for (const t of this.index.allTypes()) {
+                    for (const t of this.index.visibleTypes(file)) {
                         if (t.file.uri === file.uri) continue;
                         for (const m of t.decl.members) {
                             if (m.kind !== 'method' || m.name !== data.name || !m.isStatic || m.modifiers.includes('private')) continue;

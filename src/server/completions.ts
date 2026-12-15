@@ -98,7 +98,7 @@ export class CompletionExtras {
         };
         // This file's types (nested ones included: they are in scope here), then everything else.
         for (const t of allTypes(file.decls)) consider(this.resolver.entryForDecl(file, t), isInScope(t, here));
-        for (const e of this.index.allTypes()) consider(e, false);
+        for (const e of this.index.visibleTypes(file)) consider(e, false);
         for (const p of PRIMITIVES) if (p !== 'void') out.push({ label: p, kind: CompletionItemKind.Keyword, sortText: '5' + p, detail: 'array' });
         return out;
     }

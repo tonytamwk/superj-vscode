@@ -4,6 +4,9 @@
 //   - unused declarations: private fields and methods, locals, parameters of private methods.
 // Both err on the side of silence: a warning only when the server is sure.
 
+import * as path from 'path';
+import { URI } from 'vscode-uri';
+import { findBuildRoot } from '../common/toolchain';
 import { Diagnostic, DiagnosticSeverity, DiagnosticTag, Range, TextEdit } from 'vscode-languageserver';
 import { allTypes, MemberDecl, scanLocalScopes, Token, tokenize, TypeDecl } from '../common/scanner';
 import { danglingDot, isArray, Resolver } from './resolver';
@@ -32,13 +35,16 @@ export class Lint {
     }
 
     /**
-     * A package-private member can only be used in its package: unused when its name occurs
-     * nowhere else in the package's workspace files (sources and tests alike).
+     * A package-private member can only be used in its package, and by the project's test code
+     * in any package (suites and \`test/support/\` get test-mode access): unused when its name
+     * occurs nowhere else in those workspace files.
      */
     private usedInPackage(file: FileEntry, name: string): boolean {
         if ((this.nameCounts(file).get(name) ?? 0) > 1) return true;
+        const project = findBuildRoot(path.dirname(URI.parse(file.uri).fsPath));
         return this.index.allFiles().some(f => f !== file && f.uri !== file.uri && f.origin === 'workspace'
-            && f.decls.packageName === file.decls.packageName && f.text.includes(name) && (this.nameCounts(f).get(name) ?? 0) > 0);
+            && (f.decls.packageName === file.decls.packageName || (project !== undefined && this.index.testProject(f) === project))
+            && f.text.includes(name) && (this.nameCounts(f).get(name) ?? 0) > 0);
     }
 
     /** A member a supertype also declares: an override, called through the supertype. */
@@ -119,6 +125,7 @@ export class Lint {
             for (const m of t.members) {
                 const packagePrivate = packageScoped && !['private', 'public', 'protected', 'native'].some(x => m.modifiers.includes(x));
                 if (packagePrivate && (m.kind === 'field' || m.kind === 'method') && !INTENTIONAL.test(m.name) && !isPadding(t, m)
+                    && !m.annotations.includes('VisibleForTesting')
                     && !(m.kind === 'method' && (m.name === 'main' || m.annotations.some(a => a === 'Test' || a === 'Ignore')))
                     && !this.usedInPackage(file, m.name) && !this.overrides(file, t, m.name)) {
                     const what = m.kind === 'field' ? 'Field' : 'Method';
