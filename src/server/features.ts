@@ -354,7 +354,7 @@ export class Features {
         if (inCommentOrString(file.text, offset)) return [];
 
         const imp = /^\s*import\s+(?:static\s+)?([\w.]*)$/.exec(line);
-        if (imp) return this.importCompletions(imp[1]);
+        if (imp) return this.importCompletions(file, imp[1]);
         if (/^\s*package\s+[\w.]*$/.test(line)) return this.index.packages().map(p => ({ label: p, kind: CompletionItemKind.Module }));
 
         // `new Po|`: constructors, with their parameters as snippet placeholders.
@@ -375,7 +375,7 @@ export class Features {
             if (recv) return this.ranked(this.memberCompletions(recv.entry, recv.isStatic, recv.text, file, offset), file, offset);
             // Package prefix (a.b.) or unknown receiver: packages/classes, then every member name.
             const q = /([\w.]+)\.\s*[\w$]*$/.exec(line)?.[1];
-            const pkgItems = q ? this.packageMembers(q) : [];
+            const pkgItems = q ? this.packageMembers(file, q) : [];
             if (pkgItems.length) return pkgItems;
             return this.anyMemberNames();
         }
@@ -414,7 +414,7 @@ export class Features {
         return { visible, edit: TextEdit.insert(at.pos, `${at.prefix}import ${key};${at.suffix}`) };
     }
 
-    private importCompletions(typed: string): CompletionItem[] {
+    private importCompletions(file: FileEntry, typed: string): CompletionItem[] {
         const base = typed.includes('.') ? typed.slice(0, typed.lastIndexOf('.')) : '';
         const out = new Map<string, CompletionItem>();
         for (const p of this.index.packages()) {
@@ -424,7 +424,7 @@ export class Features {
             if (seg && !out.has(seg)) out.set(seg, { label: seg, kind: CompletionItemKind.Module });
         }
         if (base) {
-            for (const t of this.index.allTypes()) {
+            for (const t of this.index.visibleTypes(file)) {
                 if (t.decl.outer || t.file.decls.packageName !== base) continue;
                 out.set(t.decl.name, { label: t.decl.name, kind: COMPLETION_TYPE_KIND[t.decl.kind], detail: t.decl.qualifiedName });
             }
@@ -433,7 +433,7 @@ export class Features {
         return [...out.values()];
     }
 
-    private packageMembers(q: string): CompletionItem[] {
+    private packageMembers(file: FileEntry, q: string): CompletionItem[] {
         const out: CompletionItem[] = [];
         const seen = new Set<string>();
         for (const p of this.index.packages()) {
@@ -441,7 +441,7 @@ export class Features {
             const seg = p.slice(q.length + 1).split('.')[0];
             if (!seen.has(seg)) { seen.add(seg); out.push({ label: seg, kind: CompletionItemKind.Module }); }
         }
-        for (const t of this.index.allTypes()) {
+        for (const t of this.index.visibleTypes(file)) {
             if (t.decl.outer || t.file.decls.packageName !== q) continue;
             out.push({ label: t.decl.name, kind: COMPLETION_TYPE_KIND[t.decl.kind], detail: t.decl.qualifiedName });
         }
@@ -539,7 +539,7 @@ export class Features {
         }
         // Types, with auto-import.
         const names = new Set<string>();
-        for (const t of this.index.allTypes()) {
+        for (const t of this.index.visibleTypes(file)) {
             if (t.decl.outer) continue;
             const pkg = t.file.decls.packageName;
             const key = t.decl.qualifiedName;

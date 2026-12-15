@@ -8,7 +8,7 @@ import { Location, Range } from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { URI } from 'vscode-uri';
 import { allTypes, FileDecls, MemberDecl, scanFile, stripGenerics, TypeDecl } from '../common/scanner';
-import { BUILD_FILE, run, Toolchain, walkSources } from '../common/toolchain';
+import { BUILD_FILE, findBuildRoot, run, Toolchain, walkSources } from '../common/toolchain';
 
 export type Origin = 'workspace' | 'dependency' | 'sdk';
 
@@ -166,6 +166,37 @@ export class SymbolIndex {
     allTypes(): TypeEntry[] {
         this.rehash();
         return [...this.byName.values()].flat();
+    }
+
+    /** Project root of a workspace file whose path is under that project's `test/`, by URI. */
+    private testRoots = new Map<string, string | null>();
+
+    /** The project root when `f` is test code (a suite or `test/support/`), else undefined. */
+    testProject(f: FileEntry): string | undefined {
+        if (f.origin !== 'workspace') return undefined;
+        let r = this.testRoots.get(f.uri);
+        if (r === undefined) {
+            const p = URI.parse(f.uri).fsPath;
+            const root = findBuildRoot(path.dirname(p));
+            r = root && p.startsWith(path.join(root, 'test') + path.sep) ? root : null;
+            this.testRoots.set(f.uri, r);
+        }
+        return r ?? undefined;
+    }
+
+    /**
+     * Types code in \`from\` can use, for completion and Add import: no // UNIT suites (nothing
+     * imports one), and test code (\`test/support/\`) only from test code of the same project;
+     * \`src/\` is compiled without it.
+     */
+    visibleTypes(from: FileEntry): TypeEntry[] {
+        const here = this.testProject(from);
+        return this.allTypes().filter(t => {
+            if (t.file.uri === from.uri) return true;
+            if (t.file.decls.isUnitSuite) return false;
+            const there = this.testProject(t.file);
+            return !there || there === here;
+        });
     }
 
     packages(): string[] {

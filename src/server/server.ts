@@ -101,7 +101,16 @@ const hierarchy = new Hierarchy(index, features.resolver);
 const moves = new FileMoves(index, features);
 const hub = new DiagnosticsHub(connection);
 const checker = new Checker(hub, tc, () => settings.checkArgs, openText,
-    () => documents.all().filter(d => d.uri.startsWith('file:')).map(d => ({ fsPath: uriToPath(d.uri), text: d.getText() })), log);
+    () => documents.all().filter(d => d.uri.startsWith('file:')).map(d => ({ fsPath: uriToPath(d.uri), text: d.getText() })), log,
+    root => {
+        const dir = path.join(root, 'test', 'support') + path.sep;
+        const names = new Set<string>();
+        for (const f of index.allFiles()) {
+            if (f.origin !== 'workspace' || !uriToPath(f.uri).startsWith(dir)) continue;
+            for (const t of allTypes(f.decls)) { names.add(t.name); names.add(t.qualifiedName); }
+        }
+        return names;
+    });
 
 /**
  * Show work in the client's status bar (LSP work-done progress). With `delayMs`, only work that

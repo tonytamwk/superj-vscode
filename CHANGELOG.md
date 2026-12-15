@@ -4,6 +4,7 @@
 
 * Unknown fields: `m.count = 5` where `m`'s type has no `count` gets a warning as you type (`superj check` does not report it), with "Change to" a similar field and "Create field" fixes. Only where the type and all its supertypes are known, so code that compiles gets none. The compiler's `E_NO_FIELD` error gets the same fixes.
 * Unused declarations are faded out: private fields and methods, package-private fields and methods whose name appears nowhere else in their package, local variables, and parameters of private methods (not overrides, `main`, `@Test` methods, methods used as `this::m`, `catch` variables, cache-line padding fields or names starting with `_`). Remove deletes a field, local or method when that cannot drop a side effect.
+* `test/support/` (SuperJ 1.3.12073): shared test classes are offered in completion and Add import in test code only, not in `src/` (which cannot see them); `// UNIT` suites are no longer offered anywhere. `superj check` compiles suites without the support layer, so the "cannot find class" errors it gives for support classes are hidden in test files (other errors still show). A package-private member used only by test code (any package, as test-mode access allows) is not reported unused, nor is one marked `@VisibleForTesting`.
 * Fixed: `arr[i].` on an array field declared in another class resolved the element type as seen from the current file, picking the wrong class when both have one of that name (wrong completions, hover, and a false unknown-field warning).
 
 ## 1.1.2
