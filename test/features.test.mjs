@@ -717,3 +717,15 @@ interface PkgApi { void call(); }
     const later = await c.waitFor(() => c.diags(rel).some(d => d.message.includes("'usedElsewhere()'")) || null, 3000);
     assert.ok(later);
 });
+
+test('an unknown method on an interface (check, 1.3.12113+) gets Change to, swapped letters included', async () => {
+    const rel = 'app/src/app/Iface.sj';
+    const text = 'package app;\n\ninterface Area { double area(); }\n\nclass Iface {\n    double f(Area s) { return s.aera(); }\n}\n';
+    c.open(rel, text);
+    const at = pos(text, 'aera');
+    const d = { range: { start: at, end: { line: at.line, character: at.character + 4 } }, severity: 1, source: 'superj', message: "cannot find symbol: method 'aera' in 'Area'" };
+    const fixes = await fixesFor(rel, d);
+    assert.equal(fixes[0].title, "Change to 'area'");
+    assert.ok(fixes[0].isPreferred);
+    assert.ok(fixes.some(f => f.title === "Create method 'aera()'"));
+});

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* "Did you mean" fixes count two swapped letters as one typo, so `s.aera()` offers "Change to 'area'". This also covers SuperJ 1.3.12113's new `superj check` error for an unknown method on an interface.
+
 ## 1.1.3
 
 * Unknown fields: `m.count = 5` where `m`'s type has no `count` gets a warning as you type (`superj check` does not report it), with "Change to" a similar field and "Create field" fixes. Only where the type and all its supertypes are known, so code that compiles gets none. The compiler's `E_NO_FIELD` error gets the same fixes.
