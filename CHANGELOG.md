@@ -3,6 +3,7 @@
 ## Unreleased
 
 * "Did you mean" fixes count two swapped letters as one typo, so `s.aera()` offers "Change to 'area'". This also covers SuperJ 1.3.12113's new `superj check` error for an unknown method on an interface.
+* The search for a file's `Build.sj` goes up through its parent folders and now stops at the folder opened in VS Code, for run, debug, tests, checks and Sync Build.sj. A `Build.sj` above the opened folder is no longer picked up: files with none inside it are built as loose files.
 
 ## 1.1.3
 

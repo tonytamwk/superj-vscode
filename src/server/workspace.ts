@@ -171,6 +171,9 @@ export class SymbolIndex {
     /** Project root of a workspace file whose path is under that project's `test/`, by URI. */
     private testRoots = new Map<string, string | null>();
 
+    /** The open folders changed, and with them where the search for a Build.sj ends. */
+    forgetProjects() { this.testRoots.clear(); }
+
     /** The project root when `f` is test code (a suite or `test/support/`), else undefined. */
     testProject(f: FileEntry): string | undefined {
         if (f.origin !== 'workspace') return undefined;

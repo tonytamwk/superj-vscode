@@ -20,6 +20,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'superj-vscode-test-'));
 const workspace = path.join(tmp, 'workspace');
 const results = path.join(tmp, 'results.json');
 fs.cpSync(path.join(repo, 'test/fixtures'), workspace, { recursive: true });
+// A project above the opened folder, which nothing in the workspace may be taken to belong to.
+fs.writeFileSync(path.join(tmp, 'Build.sj'), 'public class Build {\n    static final String name = "outer";\n}\n');
 
 const r = spawnSync(code, [
     '--user-data-dir', path.join(tmp, 'user'),

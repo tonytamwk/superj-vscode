@@ -5,7 +5,7 @@ import { newSuperJFile } from './newFile';
 import {
     DebugAdapterFactory, DebugConfigProvider, debugFile, runFile, SourceLinkProvider, TaskProvider, TestSupport,
 } from './run';
-import { output, resolveToolchain, sjHomeFailureMessage } from './toolchain';
+import { output, resolveToolchain, setWorkspaceFolders, sjHomeFailureMessage } from './toolchain';
 
 /** Commands are invoked with a Uri from menus, and with a URI string from the server's CodeLens. */
 function toUri(u: vscode.Uri | string | undefined): vscode.Uri | undefined {
@@ -15,6 +15,10 @@ function toUri(u: vscode.Uri | string | undefined): vscode.Uri | undefined {
 export async function activate(ctx: vscode.ExtensionContext) {
     // Completion, navigation, hover, rename, outline, CodeLens and diagnostics come from the
     // SuperJ language server (src/server); this side handles run, debug, tests and tasks.
+    const updateFolders = () => setWorkspaceFolders((vscode.workspace.workspaceFolders ?? []).map(f => f.uri.fsPath));
+    updateFolders();
+    ctx.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(updateFolders));
+
     const server = new SuperJServer(ctx);
     ctx.subscriptions.push(server, output);
 

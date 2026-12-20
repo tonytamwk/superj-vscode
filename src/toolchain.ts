@@ -6,7 +6,7 @@ import * as vscode from 'vscode';
 import * as core from './common/toolchain';
 
 export {
-    BUILD_FILE, findBuildRoot, findProject, readManifestString, shellQuote, sjHomeFailureMessage, toolchainMissing,
+    BUILD_FILE, findBuildRoot, findProject, readManifestString, setWorkspaceFolders, shellQuote, sjHomeFailureMessage, toolchainMissing,
 } from './common/toolchain';
 export type { Toolchain } from './common/toolchain';
 

@@ -134,7 +134,27 @@ export function sdkStubsDir(tc: Toolchain): string | undefined {
 
 export const BUILD_FILE = 'Build.sj';
 
-/** The nearest directory at or above `start` holding a Build.sj, stopping at the filesystem root. */
+let workspaceFolders: string[] = [];
+
+/** The folders open in the editor: the search for a Build.sj does not go above them. */
+export function setWorkspaceFolders(folders: string[]) {
+    workspaceFolders = folders.map(f => path.resolve(f));
+}
+
+/** The outermost open folder holding `dir`, or undefined when it is outside all of them. */
+function workspaceFolderOf(dir: string): string | undefined {
+    return workspaceFolders
+        .filter(f => {
+            const rel = path.relative(f, dir);
+            return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+        })
+        .sort((a, b) => a.length - b.length)[0];
+}
+
+/**
+ * The nearest directory at or above `start` holding a Build.sj. The search ends at the open
+ * workspace folder; for a file outside every open folder, at the filesystem root.
+ */
 export function findBuildRoot(start: string): string | undefined {
     let dir = start;
     try {
@@ -142,8 +162,10 @@ export function findBuildRoot(start: string): string | undefined {
     } catch {
         dir = path.dirname(dir);
     }
+    const top = workspaceFolderOf(dir);
     for (; ;) {
         if (fs.existsSync(path.join(dir, BUILD_FILE))) return dir;
+        if (dir === top) return undefined;
         const up = path.dirname(dir);
         if (up === dir) return undefined;
         dir = up;

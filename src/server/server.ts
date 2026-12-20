@@ -15,7 +15,7 @@ import {
     SyncBuildRequest, SyncBuildResult, ToolchainMissingNotification, UnitSuite, UnitSuitesRequest,
 } from '../common/protocol';
 import { allTypes } from '../common/scanner';
-import { resolveToolchain, sdkStubsDir, sjHomeFailureMessage, Toolchain } from '../common/toolchain';
+import { resolveToolchain, sdkStubsDir, setWorkspaceFolders, sjHomeFailureMessage, Toolchain } from '../common/toolchain';
 import { CodeActions, unusedImportDiagnostics } from './actions';
 import { annotate, Checker, DiagnosticsHub, manifestDiagnostics } from './diagnostics';
 import { foldingRanges } from './folding';
@@ -182,6 +182,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
     settings = withDefaults(init);
     workspaceRoots = params.workspaceFolders?.map(f => uriToPath(f.uri))
         ?? (params.rootUri ? [uriToPath(params.rootUri)] : params.rootPath ? [params.rootPath] : []);
+    setWorkspaceFolders(workspaceRoots);
 
     return {
         capabilities: {
@@ -233,6 +234,8 @@ connection.onInitialized(async () => {
         connection.workspace.onDidChangeWorkspaceFolders(e => {
             const removed = new Set(e.removed.map(f => uriToPath(f.uri)));
             workspaceRoots = [...workspaceRoots.filter(r => !removed.has(r)), ...e.added.map(f => uriToPath(f.uri))];
+            setWorkspaceFolders(workspaceRoots);
+            index.forgetProjects();
             void reindex();
         });
     }

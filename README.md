@@ -62,6 +62,8 @@ For SuperJ files the extension also sets `editor.suggest.snippetsPreventQuickSug
 
 ## How runs work
 
+The project is the nearest `Build.sj` in the file's folder or a parent, up to the folder opened in VS Code (a `Build.sj` above that is ignored, so open the project's root folder or one above it).
+
 * **Inside a Build.sj project**: Run is `superj run [--main=<class>]`; Debug builds with `superj build [--main=<class>]` and launches `target/debug/<name>` under LLDB; tests run `superj test --file-filter <file> [--case-filter <case>]`.
 * **A loose `.sj` file**: `superj compile <file> --sdk-path $SJ_HOME/sdk --link --output <tmp>` (with `--debug` for Debug). Files under an enclosing `src/` directory are compiled together, so imports between them resolve.
 

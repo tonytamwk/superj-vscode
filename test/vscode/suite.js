@@ -16,6 +16,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 let hasSuperj = false;
 try { execFileSync('superj', ['--version'], { stdio: 'ignore' }); hasSuperj = true; } catch { /* not installed */ }
 
+let hasLldbDap = false;
+try { execFileSync('lldb-dap', ['--help'], { stdio: 'ignore' }); hasLldbDap = true; } catch { /* not installed */ }
+
 const root = () => vscode.workspace.workspaceFolders[0].uri.fsPath;
 const uri = rel => vscode.Uri.file(path.join(root(), rel));
 const read = async rel => (await vscode.workspace.openTextDocument(uri(rel))).getText();
@@ -181,6 +184,41 @@ test('in SuperJ files, suggestions stay closed inside snippet placeholders so Ta
 });
 
 // --- Tests below move and rename files ---------------------------------------------------------
+
+/** Debug the active editor's file with no launch config, as F5 does; returns the resolved config. */
+async function debugActive() {
+    const started = new Promise((resolve, reject) => {
+        const sub = vscode.debug.onDidStartDebugSession(s => { sub.dispose(); resolve(s); });
+        setTimeout(() => { sub.dispose(); reject(new Error('no debug session started')); }, 60000);
+    });
+    started.catch(() => { });
+    await vscode.commands.executeCommand('workbench.action.debug.start');
+    const session = await started;
+    await vscode.debug.stopDebugging(session);
+    return session.configuration;
+}
+
+const noDebugger = !hasSuperj ? 'no SuperJ toolchain' : !hasLldbDap && 'no lldb-dap';
+
+test('F5 ignores a Build.sj above the opened folder', async () => {
+    fs.mkdirSync(path.join(root(), 'loose'), { recursive: true });
+    fs.writeFileSync(path.join(root(), 'loose/Hello.sj'), 'public class Hello {\n    public static void main(String[] args) {\n        System.out.println("hi");\n    }\n}\n');
+    await open('loose/Hello.sj');
+    const c = await debugActive();
+    assert.equal(c.cwd, path.join(root(), 'loose'));
+    assert.equal(path.basename(c.program), 'Hello');
+    assert.ok(!fs.existsSync(path.join(root(), '../target')), 'nothing built in the outer project');
+}, { skip: noDebugger });
+
+test('F5 uses a parent Build.sj inside the opened folder', async () => {
+    fs.mkdirSync(path.join(root(), 'proj/src/deep'), { recursive: true });
+    fs.writeFileSync(path.join(root(), 'proj/Build.sj'), 'public class Build {\n    static final String name = "proj";\n    static final String entry = "deep.Hi";\n}\n');
+    fs.writeFileSync(path.join(root(), 'proj/src/deep/Hi.sj'), 'package deep;\n\npublic class Hi {\n    public static void main(String[] args) {\n        System.out.println("hi");\n    }\n}\n');
+    await open('proj/src/deep/Hi.sj');
+    const c = await debugActive();
+    assert.equal(c.cwd, path.join(root(), 'proj'));
+    assert.equal(c.program, path.join(root(), 'proj/target/debug-g/proj'));
+}, { skip: noDebugger });
 
 test('moving a file updates its package and the imports that need it', async () => {
     await open('app/src/app/Main.sj');
