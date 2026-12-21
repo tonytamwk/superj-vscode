@@ -2,7 +2,7 @@
   "name": "superj",
   "displayName": "SuperJ",
   "description": "Language support for SuperJ, a stripped-down Java dialect that compiles to native code via LLVM: a language server (completion, navigation, rename, diagnostics) plus highlighting, run, test and debug.",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "publisher": "tonytamwk",
   "license": "MIT",
   "icon": "images/icon.png",
