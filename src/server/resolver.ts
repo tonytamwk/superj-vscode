@@ -103,6 +103,21 @@ export class Resolver {
             const hit = this.index.membersOf(e).find(x => x.member.name === name && matchesKind(x.member, wantMethod));
             if (hit) return hit;
         }
+        return this.staticImported(file, name, wantMethod);
+    }
+
+    /** A member brought in by `import static`. A named import shadows an on-demand one (SuperJ 1.3.12459). */
+    staticImported(file: FileEntry, name: string, wantMethod: boolean | undefined) {
+        const imports = file.decls.imports.filter(i => i.isStatic);
+        for (const onDemand of [false, true]) {
+            for (const i of imports) {
+                if (i.isWildcard !== onDemand || (!onDemand && !i.name.endsWith('.' + name))) continue;
+                const owner = this.index.byQualifiedName(onDemand ? i.name : i.name.slice(0, -name.length - 1));
+                if (!owner) continue;
+                const hit = this.index.membersOf(owner).find(x => x.member.name === name && isStaticMember(x) && matchesKind(x.member, wantMethod));
+                if (hit) return hit;
+            }
+        }
         return undefined;
     }
 
@@ -307,6 +322,11 @@ export function danglingDot(text: string, toks: Token[], dotIdx: number): boolea
     const breakAfter = text.slice(dot.end, next.start).includes('\n');
     const breakBefore = before ? text.slice(before.end, dot.start).includes('\n') : false;
     return breakAfter && !breakBefore;
+}
+
+/** Static, as `import static` sees it: enum constants and interface fields are static without saying so. */
+export function isStaticMember(x: { member: MemberDecl; owner: TypeEntry }): boolean {
+    return x.member.isStatic || x.member.kind === 'enumConstant' || (x.member.kind === 'field' && x.owner.decl.kind === 'interface');
 }
 
 export function matchesKind(m: MemberDecl, wantMethod: boolean | undefined) {

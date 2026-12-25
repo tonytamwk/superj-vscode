@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+* `import static`: bare names it brings in (fields, enum constants, inherited statics and methods, as SuperJ 1.3.12444 allows) now get hover, go to definition, references, highlighting and completion. A named import shadows an on-demand `.*` one, as in SuperJ 1.3.12459.
+* A pattern binding (`o instanceof String s`) is a known variable after `&&` / `||` and in the arms of `?:` (SuperJ 1.3.12145), not only inside `if (…)`: completion and hover on `s.` work there.
+
 ## 1.1.4
 
 * "Did you mean" fixes count two swapped letters as one typo, so `s.aera()` offers "Change to 'area'". This also covers SuperJ 1.3.12113's new `superj check` error for an unknown method on an interface.

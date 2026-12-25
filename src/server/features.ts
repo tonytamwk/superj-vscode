@@ -14,7 +14,7 @@ import {
 import { CompletionExtras } from './completions';
 import { Creator } from './create';
 import { ExpectedTypeRanking, paramTypeText } from './ranking';
-import { isArray, lineAround, Resolver, Target } from './resolver';
+import { isArray, isStaticMember, lineAround, Resolver, Target } from './resolver';
 import { FileEntry, pathToUri, SymbolIndex, TypeEntry } from './workspace';
 
 // ---------------------------------------------------------------------------------------------
@@ -529,6 +529,20 @@ export class Features {
                 const c = this.memberItem(m, owner);
                 // Object's members (equals, hashCode, …) after the class's own.
                 c.sortText = (owner.decl.qualifiedName === 'sj.lang.Object' ? '2' : '1') + m.name;
+                out.push(c);
+            }
+        }
+        // Statics brought in by `import static`: named imports first, as they shadow on-demand ones.
+        const statics = file.decls.imports.filter(i => i.isStatic).sort((a, b) => Number(a.isWildcard) - Number(b.isWildcard));
+        for (const i of statics) {
+            const member = i.isWildcard ? undefined : i.name.slice(i.name.lastIndexOf('.') + 1);
+            const owner = this.index.byQualifiedName(i.isWildcard ? i.name : i.name.slice(0, i.name.lastIndexOf('.')));
+            if (!owner) continue;
+            for (const x of this.index.membersOf(owner)) {
+                if (seen.has(x.member.name) || (member && x.member.name !== member) || x.member.kind === 'constructor' || !isStaticMember(x)) continue;
+                seen.add(x.member.name);
+                const c = this.memberItem(x.member, x.owner);
+                c.sortText = '1' + x.member.name;
                 out.push(c);
             }
         }

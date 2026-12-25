@@ -598,7 +598,9 @@ export function scanLocalScopes(text: string, m: MemberDecl): LocalScope[] {
         const nameTok = toks[j];
         const after = toks[j + 1];
         if (!nameTok || nameTok.kind !== 'ident') continue;
-        if (!after || !['=', ';', ',', ':', ')'].includes(after.text)) continue;
+        // A pattern binding (`o instanceof String s`) can also go on into `&& s…`, `|| …` or `? s… :`.
+        const pattern = prev?.text === 'instanceof' && ['&&', '||', '?'].includes(after?.text ?? '');
+        if (!after || (!pattern && !['=', ';', ',', ':', ')'].includes(after.text))) continue;
         const typ = stripGenerics(text.slice(t.start, toks[j - 1].end));
         declare(nameTok.text, typ, nameTok.start);
         // Further declarators: `int a = 1, b = 2;`

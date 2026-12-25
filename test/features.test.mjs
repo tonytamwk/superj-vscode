@@ -729,3 +729,41 @@ test('an unknown method on an interface (check, 1.3.12113+) gets Change to, swap
     assert.ok(fixes[0].isPreferred);
     assert.ok(fixes.some(f => f.title === "Create method 'aera()'"));
 });
+
+test('names brought in by import static resolve and complete, named imports first (1.3.12444+)', async () => {
+    c.open('app/src/statics/Base.sj', 'package statics;\n\npublic class Base {\n    public static int LIMIT = 10;\n    public static int twice(int x) { return x * 2; }\n}\n');
+    c.open('app/src/statics/Consts.sj', 'package statics;\n\npublic class Consts extends Base {\n    public static final int MAX = 99;\n    public static int twice(int x) { return x + x; }\n    public int notStatic;\n}\n');
+    c.open('app/src/statics/Hue.sj', 'package statics;\n\npublic enum Hue { RED, GREEN }\n');
+    const rel = 'app/src/statics/User.sj';
+    const text = 'package statics;\n\nimport static statics.Base.*;\nimport static statics.Consts.MAX;\nimport static statics.Consts.LIMIT;\nimport static statics.Consts.twice;\nimport static statics.Hue.RED;\n\nclass User {\n    int f() {\n        Hue h = RED;\n        return MAX + LIMIT + twice(1) + h.ordinal();\n    }\n}\n';
+    c.open(rel, text);
+    const where = async (needle, nth = 0) => {
+        const d = await c.request('textDocument/definition', { textDocument: { uri: c.uri(rel) }, position: pos(text, needle, 1, nth) });
+        return d && `${file(d)}:${d.range.start.line + 1}`;
+    };
+    assert.equal(await where('MAX', 1), 'Consts.sj:4');
+    // Inherited: Consts.LIMIT is Base's.
+    assert.equal(await where('LIMIT', 1), 'Base.sj:4');
+    // The named import of Consts.twice shadows Base.* 's twice.
+    assert.equal(await where('twice(1'), 'Consts.sj:5');
+    assert.equal(await where('RED', 1), 'Hue.sj:3');
+    const h = await c.request('textDocument/hover', { textDocument: { uri: c.uri(rel) }, position: pos(text, 'MAX +', 1) });
+    assert.match(h.contents.value, /static final int MAX/);
+
+    const typed = text.replace('Hue h = RED;', 'Hue h = RED;\n        int q = ;');
+    c.change(rel, typed);
+    const labels = (await complete(rel, typed, 'int q = ')).map(i => i.label);
+    for (const l of ['MAX', 'LIMIT', 'twice', 'RED']) assert.ok(labels.includes(l), l);
+    // Only what the imports name: GREEN and the instance field stay out.
+    assert.ok(!labels.includes('GREEN') && !labels.includes('notStatic'));
+});
+
+test('a pattern binding is in scope after && and in the arms of ?: (1.3.12145+)', async () => {
+    const rel = 'app/src/app/Patterns.sj';
+    const text = 'package app;\n\nclass Patterns {\n    int f(Object o) {\n        boolean b = o instanceof String t && t.isEmpty();\n        return o instanceof String s ? s.length() : 0;\n    }\n}\n';
+    c.open(rel, text);
+    for (const [needle, want] of [['t.isEmpty', 'String t'], ['s.length', 'String s']]) {
+        const h = await c.request('textDocument/hover', { textDocument: { uri: c.uri(rel) }, position: pos(text, needle) });
+        assert.match(h?.contents.value ?? '', new RegExp(want), needle);
+    }
+});
