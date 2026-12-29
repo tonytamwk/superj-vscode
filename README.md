@@ -15,6 +15,7 @@ Language support for [SuperJ](https://superj.dev), a stripped-down Java dialect 
 | Type and call hierarchy | **Show Type Hierarchy** (supertypes and subtypes) and **Show Call Hierarchy** (incoming and outgoing calls of methods and constructors) |
 | Quick fixes, optimize imports | "Did you mean" fixes for misspelled classes, methods and variables, Add import / static import, Insert missing `;`, unused imports faded with Remove, **Organize Imports**; **Implement missing methods**; **Create method / field / local variable / class** from an unresolved name, with parameter and return types taken from the use site |
 | Editor checks | **Unknown fields**: a warning on `m.count` when `m`'s type certainly has no member `count` (`superj check` misses these), with "Change to" and "Create field" fixes; **unused declarations** faded out: private fields and methods, package-private fields and methods whose name appears nowhere else in their package (sources and tests), local variables, and parameters of private methods, with Remove where it is safe (no initializer with effects). Names starting with `_` are left alone |
+| Memory warnings | SuperJ has no garbage collector, so its leak warnings matter: `superj.memoryWarnings` turns on the opt-in ones (allocation in a loop, String `+` in a loop, `new` of a class with no `reset()`, …). **Use a StringBuilder**: a String accumulated in a loop (`s = s + x`, `s += x`; `W_STRING_CONCAT_LOOP`) is rewritten to append to a `StringBuilder`, with `toString()` where it is read after the loop, when nothing else uses it. **Suppress with @NoWarn** on the method, for the warnings `@NoWarn` silences. Each error and warning code links to its entry in the SuperJ manual (`$SJ_HOME/manual/diagnostics.md`), shown in a Markdown preview; **SuperJ: Explain Diagnostic Code** looks one up by name |
 | Folding | Blocks, import runs, block comments, runs of `//` comments, and `// region` … `// endregion` |
 | Reference counts | "N references" above types and methods, "N implementations" above interfaces, abstract classes and abstract methods; click to peek (`superj.codeLens.references`) |
 | Annotator / diagnostics | `superj check` on save (whole Build.sj project, or the single file) with errors and warnings in the editor and Problems panel; claim-layer errors (`E_CAP_DENIED`, `E_ARCH_DENIED`, `E_IMPURE`, …) are tagged |
@@ -35,7 +36,7 @@ npm install && npm run compile
 node out/server.js --stdio
 ```
 
-It reads the `superj` configuration section (`sjHome`, `superjPath`, `checkOnSave`, `checkOnType`, `checkOnTypeDelay`, `checkArgs`) through `workspace/configuration`, or from `initializationOptions` when the client cannot serve configuration. It indexes the workspace folders, the SDK stubs under `$SJ_HOME/sdk/stubs`, and dependency sources after a Build.sj sync. It runs `superj check` when a file is saved, and on unsaved edits once typing pauses, and publishes the results. Besides standard LSP, it answers a few `superj/*` requests used by the extension (Build.sj sync, check now, test suites, type and file lookup), listed in `src/common/protocol.ts`. Other clients can ignore them.
+It reads the `superj` configuration section (`sjHome`, `superjPath`, `checkOnSave`, `checkOnType`, `checkOnTypeDelay`, `checkArgs`, `memoryWarnings`) through `workspace/configuration`, or from `initializationOptions` when the client cannot serve configuration. It indexes the workspace folders, the SDK stubs under `$SJ_HOME/sdk/stubs`, and dependency sources after a Build.sj sync. It runs `superj check` when a file is saved, and on unsaved edits once typing pauses, and publishes the results. Besides standard LSP, it answers a few `superj/*` requests used by the extension (Build.sj sync, check now, test suites, type and file lookup, manual entries for diagnostic codes), listed in `src/common/protocol.ts`. Other clients can ignore them.
 
 ## Requirements
 
@@ -54,6 +55,7 @@ It reads the `superj` configuration section (`sjHome`, `superjPath`, `checkOnSav
 | `superj.checkOnType` | `true` | check unsaved edits when typing pauses |
 | `superj.checkOnTypeDelay` | `500` | milliseconds without typing before that check |
 | `superj.checkArgs` | `[]` | extra `superj check` flags, e.g. `--warn-alloc-in-loop` |
+| `superj.memoryWarnings` | `false` | turn on SuperJ's opt-in memory warnings for `superj check` (a project can instead list them in `Build.sj`'s `warnings`) |
 | `superj.inlayHints.parameterNames` | `literals` | parameter-name hints: `none`, `literals`, `all` |
 | `superj.codeLens.references` | `true` | reference and implementation counts above declarations |
 | `superj.runArgs` | `[]` | program arguments for Run/Debug |

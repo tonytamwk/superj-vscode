@@ -115,3 +115,14 @@ test('checking unsaved edits never writes to the real files (file moved while op
     c.change(MAIN, main);
     fs.rmSync(`${root}/${moved}`);
 });
+
+test('a memory warning links to the manual and gets the StringBuilder rewrite', { skip }, async () => {
+    const text = main.replace(/(public static void main\(String\[\] args\) \{)/, '$1\n        String acc = "";\n        for (int k = 0; k < 3; k++) acc = acc + k;\n        System.out.println(acc);');
+    const d = await editAndWait(text, /String-typed variable is assigned from a concatenation inside a loop/);
+    assert.equal(d.code, 'W_STRING_CONCAT_LOOP');
+    assert.equal(d.codeDescription?.href, 'vscode://tonytamwk.superj/explain?code=W_STRING_CONCAT_LOOP');
+    const titles = (await fixes(d)).map(a => a.title);
+    assert.ok(titles.includes("Use a StringBuilder for 'acc'"), titles.join(', '));
+    assert.ok(titles.includes("Suppress with @NoWarn on 'main()'"), titles.join(', '));
+    c.change(MAIN, main);
+});

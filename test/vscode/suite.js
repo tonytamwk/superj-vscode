@@ -175,6 +175,26 @@ test('quick fix from a compiler error: implement missing methods', async () => {
     await waitFor(() => !vscode.languages.getDiagnostics(doc.uri).some(d => /must implement/.test(d.message)), 60000);
 }, { skip: !hasSuperj && 'superj not on PATH' });
 
+test('a memory warning\'s code links to the manual, which opens in a Markdown preview', async () => {
+    // Its own project: the fixture app has errors on purpose, and SuperJ reports no warnings then.
+    const rel = 'mem/src/app/Acc.sj';
+    fs.mkdirSync(path.join(root(), 'mem/src/app'), { recursive: true });
+    fs.writeFileSync(path.join(root(), 'mem/Build.sj'), 'public class Build {\n    static final String name = "mem";\n}\n');
+    fs.writeFileSync(path.join(root(), rel), 'package app;\n\nclass Acc {\n    static String join(int n) {\n        String out = "";\n        for (int i = 0; i < n; i++) out = out + i;\n        return out;\n    }\n}\n');
+    const { doc } = await open(rel);
+    await doc.save();
+    const d = await waitFor(() => vscode.languages.getDiagnostics(doc.uri).find(x => x.code?.value === 'W_STRING_CONCAT_LOOP'), 60000);
+    assert.equal(d.code.target.toString(true), `${vscode.env.uriScheme}://tonytamwk.superj/explain?code=W_STRING_CONCAT_LOOP`);
+    const fix = await quickFix(doc, x => x.code?.value === 'W_STRING_CONCAT_LOOP', "Use a StringBuilder for 'out'");
+    assert.ok(await vscode.workspace.applyEdit(fix.edit));
+    assert.match(doc.getText(), /StringBuilder out = new StringBuilder\(\);\n.*out\.append\(i\);\n\s+return out\.toString\(\);/);
+    await doc.save();
+    await vscode.commands.executeCommand('superj.explainCode', 'W_STRING_CONCAT_LOOP');
+    const page = await waitFor(() => vscode.workspace.textDocuments.find(t => t.uri.scheme === 'superj-manual'));
+    assert.match(page.getText(), /^## W_STRING_CONCAT_LOOP — /);
+    fs.rmSync(path.join(root(), 'mem'), { recursive: true });
+}, { skip: !hasSuperj && 'superj not on PATH' });
+
 test('in SuperJ files, suggestions stay closed inside snippet placeholders so Tab moves on', async () => {
     const { doc } = await open('app/src/app/Main.sj');
     const sj = vscode.workspace.getConfiguration('editor', doc).get('suggest.snippetsPreventQuickSuggestions');

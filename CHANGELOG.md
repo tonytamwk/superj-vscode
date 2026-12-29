@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+* Memory warnings. SuperJ has no garbage collector, so its leak warnings matter:
+  * The new setting `superj.memoryWarnings` turns on the opt-in ones (`--warn-alloc-in-loop`, `--warn-no-reset-in-loop`, `--warn-string-concat-in-loop`, `--warn-scratch-length`, `--warn-static-scratch-in-loop`, `--warn-retained`).
+  * **Use a StringBuilder** rewrites a String accumulated in a loop (`s = s + x` / `s += x`, `W_STRING_CONCAT_LOOP`) to append to a `StringBuilder`, with `toString()` where it is read after the loop. It is offered only where nothing else uses the variable, so the result means the same.
+  * **Suppress with @NoWarn** on the method, for the warnings `@NoWarn` silences.
+* Error and warning codes link to the SuperJ manual: click `W_STRING_CONCAT_LOOP` in the Problems panel or hover to read its entry from `$SJ_HOME/manual/diagnostics.md` in a Markdown preview. **SuperJ: Explain Diagnostic Code** looks one up by name.
+
 ## 1.1.5
 
 * `import static`: bare names it brings in (fields, enum constants, inherited statics and methods, as SuperJ 1.3.12444 allows) now get hover, go to definition, references, highlighting and completion. A named import shadows an on-demand `.*` one, as in SuperJ 1.3.12459.

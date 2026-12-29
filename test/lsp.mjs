@@ -83,6 +83,7 @@ export class Client {
         await this.request('initialize', {
             processId: process.pid,
             workspaceFolders: [{ uri: pathToFileURL(this.root).href, name: 'fixtures' }],
+            initializationOptions: { uriScheme: 'vscode', ...this.settings },
             capabilities: {
                 workspace: { configuration: true, workspaceFolders: true, didChangeWatchedFiles: { dynamicRegistration: true } },
                 textDocument: { rename: { prepareSupport: true } },

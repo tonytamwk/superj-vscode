@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { SuperJServer } from './client';
+import { registerExplain } from './explain';
 import { registerManifestSupport } from './manifest';
 import { newSuperJFile } from './newFile';
 import {
@@ -23,6 +24,7 @@ export async function activate(ctx: vscode.ExtensionContext) {
     ctx.subscriptions.push(server, output);
 
     registerManifestSupport(ctx, server);
+    registerExplain(ctx, server);
 
     const debugProvider = new DebugConfigProvider(ctx, server);
     ctx.subscriptions.push(
