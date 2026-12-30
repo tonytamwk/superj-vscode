@@ -10,7 +10,7 @@ import {
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import {
-    CheckParams, CheckRequest, CheckResult, FindSourceFileParams, FindSourceFileRequest, FindSourceFileResult,
+    CheckParams, CheckRequest, CheckResult, EXPLAIN_PATH, ExplainCodeParams, ExplainCodeRequest, EXTENSION_ID, FindSourceFileParams, FindSourceFileRequest, FindSourceFileResult,
     FindTypeParams, FindTypeRequest, FindTypeResult, IndexChangedNotification, ServerSettings, SyncBuildParams,
     SyncBuildRequest, SyncBuildResult, ToolchainMissingNotification, UnitSuite, UnitSuitesRequest,
 } from '../common/protocol';
@@ -22,6 +22,8 @@ import { foldingRanges } from './folding';
 import { Hierarchy } from './hierarchy';
 import { InlayHints } from './inlay';
 import { Lint } from './lint';
+import { Manual } from './manual';
+import { MEMORY_WARNING_FLAGS } from './memory';
 import { manifestLinks } from './links';
 import { FileMoves } from './moves';
 import { LEGEND, SemanticTokensProvider } from './semantic';
@@ -33,7 +35,7 @@ const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
 
 const DEFAULTS: ServerSettings = {
-    sjHome: '', superjPath: '', checkOnSave: true, checkOnType: true, checkOnTypeDelay: 500, checkArgs: [],
+    sjHome: '', superjPath: '', checkOnSave: true, checkOnType: true, checkOnTypeDelay: 500, checkArgs: [], memoryWarnings: false,
     inlayHints: { parameterNames: 'literals' },
     codeLens: { references: true },
 };
@@ -100,7 +102,17 @@ const inlay = new InlayHints(index, features.resolver);
 const hierarchy = new Hierarchy(index, features.resolver);
 const moves = new FileMoves(index, features);
 const hub = new DiagnosticsHub(connection);
-const checker = new Checker(hub, tc, () => settings.checkArgs, openText,
+/** The client's URI scheme, for code links (from the initialization options; config never has it). */
+let uriScheme: string | undefined;
+const manual = new Manual(() => tc().sjHome);
+hub.linkCode = code => uriScheme && manual.has(code) ? `${uriScheme}://${EXTENSION_ID}${EXPLAIN_PATH}?code=${code}` : undefined;
+/** checkArgs, plus the opt-in memory warnings when they are on (each flag once). */
+function checkArgs(): string[] {
+    const args = [...settings.checkArgs];
+    if (settings.memoryWarnings) for (const f of MEMORY_WARNING_FLAGS) if (!args.includes(f)) args.push(f);
+    return args;
+}
+const checker = new Checker(hub, tc, checkArgs, openText,
     () => documents.all().filter(d => d.uri.startsWith('file:')).map(d => ({ fsPath: uriToPath(d.uri), text: d.getText() })), log,
     root => {
         const dir = path.join(root, 'test', 'support') + path.sep;
@@ -180,6 +192,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
     canRefreshCodeLens = !!caps.workspace?.codeLens?.refreshSupport;
     const init = params.initializationOptions as Partial<ServerSettings> | undefined;
     settings = withDefaults(init);
+    uriScheme = init?.uriScheme;
     workspaceRoots = params.workspaceFolders?.map(f => uriToPath(f.uri))
         ?? (params.rootUri ? [uriToPath(params.rootUri)] : params.rootPath ? [params.rootPath] : []);
     setWorkspaceFolders(workspaceRoots);
@@ -475,6 +488,8 @@ connection.onRequest(SyncBuildRequest, async (p: SyncBuildParams): Promise<SyncB
 // The client reports a missing toolchain for a check it asked for itself.
 // An explicit check must report a result: if a check-on-type for the same project cancels it,
 // run it again.
+connection.onRequest(ExplainCodeRequest, (p: ExplainCodeParams): string | null => manual.explain(p.code) ?? null);
+
 connection.onRequest(CheckRequest, (p: CheckParams) => withProgress('superj check', async () => {
     let r = await checker.check(p.uri);
     for (let i = 0; i < 3 && r.status === 'cancelled'; i++) r = await checker.check(p.uri);

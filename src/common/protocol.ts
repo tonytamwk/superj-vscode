@@ -9,6 +9,13 @@ export interface SyncBuildResult { ok: boolean; roots: number; error?: string }
 
 /** Request: run `superj check` for the project (or loose file) holding `uri`, now. */
 export const CheckRequest = 'superj/check';
+
+/** The SuperJ manual's entry for a diagnostic code, as markdown; null when it has none. */
+export const ExplainCodeRequest = 'superj/explainCode';
+export interface ExplainCodeParams { code: string }
+/** The path of a code-link URI: `<scheme>://<extension id>/explain?code=W_X`. */
+export const EXPLAIN_PATH = '/explain';
+export const EXTENSION_ID = 'tonytamwk.superj';
 export interface CheckParams { uri: string }
 export interface CheckResult {
     status: 'ok' | 'noToolchain' | 'failed' | 'cancelled';
@@ -51,6 +58,10 @@ export interface ServerSettings {
     /** Milliseconds of no typing before that check runs. */
     checkOnTypeDelay: number;
     checkArgs: string[];
+    /** Turn on SuperJ's opt-in memory warnings for `superj check`. */
+    memoryWarnings: boolean;
+    /** The client's URI scheme (`vscode`, `code-oss`, …): diagnostic codes link to the manual through it. */
+    uriScheme?: string;
     inlayHints: {
         /** Parameter-name hints at call sites: none, only for literal arguments, or all. */
         parameterNames: 'none' | 'literals' | 'all';

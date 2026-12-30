@@ -33,7 +33,8 @@
   "main": "./out/extension.js",
   "activationEvents": [
     "workspaceContains:**/*.sj",
-    "workspaceContains:Build.sj"
+    "workspaceContains:Build.sj",
+    "onUri"
   ],
   "contributes": {
     "languages": [
@@ -170,6 +171,11 @@
         "command": "superj.showOutput",
         "title": "Show Output",
         "category": "SuperJ"
+      },
+      {
+        "command": "superj.explainCode",
+        "title": "Explain Diagnostic Code",
+        "category": "SuperJ"
       }
     ],
     "menus": {
@@ -301,6 +307,11 @@
           },
           "default": [],
           "markdownDescription": "Extra arguments for `superj check`, e.g. `--warn-alloc-in-loop`."
+        },
+        "superj.memoryWarnings": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Turn on SuperJ's opt-in memory warnings for `superj check`: allocation in a loop that is never reclaimed, `new` of a class with no `reset()`, String `+` in a loop, `.length` on a `@Scratch` parameter, stores to a static array in a loop, and allocations kept by a static (`--warn-alloc-in-loop`, `--warn-no-reset-in-loop`, `--warn-string-concat-in-loop`, `--warn-scratch-length`, `--warn-static-scratch-in-loop`, `--warn-retained`). A project can also set `warnings` in `Build.sj`."
         },
         "superj.runArgs": {
           "type": "array",

@@ -17,6 +17,9 @@ type Layer = 'check' | 'editor' | 'manifest';
 export class DiagnosticsHub {
     private layers = new Map<string, Map<Layer, Diagnostic[]>>();
 
+    /** A link for a diagnostic code (to the manual), when there is one. */
+    linkCode?: (code: string) => string | undefined;
+
     constructor(private connection: Connection) { }
 
     set(uri: string, layer: Layer, diags: Diagnostic[]) {
@@ -24,7 +27,11 @@ export class DiagnosticsHub {
         const m = this.layers.get(uri) ?? new Map<Layer, Diagnostic[]>();
         if (diags.length) m.set(layer, diags); else m.delete(layer);
         if (m.size) this.layers.set(uri, m); else this.layers.delete(uri);
-        void this.connection.sendDiagnostics({ uri, diagnostics: [...m.values()].flat() });
+        const diagnostics = [...m.values()].flat().map(d => {
+            const href = typeof d.code === 'string' && !d.codeDescription ? this.linkCode?.(d.code) : undefined;
+            return href ? { ...d, codeDescription: { href } } : d;
+        });
+        void this.connection.sendDiagnostics({ uri, diagnostics });
     }
 }
 

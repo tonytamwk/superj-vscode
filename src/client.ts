@@ -4,7 +4,7 @@
 import * as vscode from 'vscode';
 import { LanguageClient, LanguageClientOptions, ServerOptions, TransportKind } from 'vscode-languageclient/node';
 import {
-    CheckParams, CheckRequest, CheckResult, FindSourceFileParams, FindSourceFileRequest, FindSourceFileResult,
+    CheckParams, CheckRequest, CheckResult, ExplainCodeParams, ExplainCodeRequest, FindSourceFileParams, FindSourceFileRequest, FindSourceFileResult,
     FindTypeParams, FindTypeRequest, FindTypeResult, IndexChangedNotification, ServerSettings, SyncBuildParams, SyncBuildRequest,
     SyncBuildResult, ToolchainMissingNotification, ToolchainMissingParams, UnitSuite, UnitSuitesRequest,
 } from './common/protocol';
@@ -19,6 +19,8 @@ function currentSettings(): ServerSettings {
         checkOnType: c.get<boolean>('checkOnType', true),
         checkOnTypeDelay: c.get<number>('checkOnTypeDelay', 500),
         checkArgs: c.get<string[]>('checkArgs', []),
+        memoryWarnings: c.get<boolean>('memoryWarnings', false),
+        uriScheme: vscode.env.uriScheme,
         inlayHints: { parameterNames: c.get<'none' | 'literals' | 'all'>('inlayHints.parameterNames', 'literals') },
         codeLens: { references: c.get<boolean>('codeLens.references', true) },
     };
@@ -69,6 +71,8 @@ export class SuperJServer implements vscode.Disposable {
     syncBuild(root: string) { return this.request<SyncBuildParams, SyncBuildResult>(SyncBuildRequest, { root }); }
 
     check(uri: vscode.Uri) { return this.request<CheckParams, CheckResult>(CheckRequest, { uri: uri.toString() }); }
+
+    explainCode(code: string) { return this.request<ExplainCodeParams, string | null>(ExplainCodeRequest, { code }); }
 
     unitSuites() { return this.request<object, UnitSuite[]>(UnitSuitesRequest, {}); }
 

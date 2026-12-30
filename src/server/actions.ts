@@ -9,6 +9,7 @@ import { allTypes, ImportDecl, memberAt, tokenize, typeAt } from '../common/scan
 import { Creator } from './create';
 import { Lint, LintData, removeEdit } from './lint';
 import { classify, FixData } from './diagnostics';
+import { memoryFixes } from './memory';
 import { importInsertPosition } from './features';
 import { Resolver } from './resolver';
 import { FileEntry, SymbolIndex } from './workspace';
@@ -145,7 +146,8 @@ export class CodeActions {
             const titles = new Set<string>();
             for (const d of params.context.diagnostics) {
                 // One class missing several methods reports each: offer the fix once.
-                for (const a of this.fixesFor(file, d)) if (!titles.has(a.title)) { titles.add(a.title); out.push(a); }
+                const fixes = [...this.fixesFor(file, d), ...memoryFixes(file, d).map(f => this.action(file, f.title, f.edits, d, f.preferred))];
+                for (const a of fixes) if (!titles.has(a.title)) { titles.add(a.title); out.push(a); }
             }
         }
         if (only && wants(CodeActionKind.SourceOrganizeImports)) {
