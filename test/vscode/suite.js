@@ -195,6 +195,22 @@ test('a memory warning\'s code links to the manual, which opens in a Markdown pr
     fs.rmSync(path.join(root(), 'mem'), { recursive: true });
 }, { skip: !hasSuperj && 'superj not on PATH' });
 
+test('Toggle Allocation Hints shows where each allocation goes, and hides them again', async () => {
+    const rel = 'alloc/src/app/Loop.sj';
+    fs.mkdirSync(path.join(root(), 'alloc/src/app'), { recursive: true });
+    fs.writeFileSync(path.join(root(), 'alloc/Build.sj'), 'public class Build {\n    static final String name = "alloc";\n}\n');
+    fs.writeFileSync(path.join(root(), rel), 'package app;\n\nclass P { int v; P(int v) { this.v = v; } }\n\nclass Loop {\n    static int sum(int n) {\n        int s = 0;\n        for (int i = 0; i < n; i++) {\n            P p = new P(i);\n            s += p.v;\n        }\n        return s;\n    }\n}\n');
+    const { doc } = await open(rel);
+    const range = new vscode.Range(0, 0, doc.lineCount, 0);
+    const labels = async () => (await vscode.commands.executeCommand('vscode.executeInlayHintProvider', doc.uri, range))
+        .map(h => typeof h.label === 'string' ? h.label : h.label.map(p => p.value).join('')).filter(l => /→|✂/.test(l));
+    await vscode.commands.executeCommand('superj.toggleAllocations');
+    assert.deepEqual(await waitFor(async () => { const l = await labels(); return l.length && l; }, 60000), ['P → stack']);
+    await vscode.commands.executeCommand('superj.toggleAllocations');
+    assert.deepEqual(await labels(), []);
+    fs.rmSync(path.join(root(), 'alloc'), { recursive: true });
+}, { skip: !hasSuperj && 'superj not on PATH' });
+
 test('in SuperJ files, suggestions stay closed inside snippet placeholders so Tab moves on', async () => {
     const { doc } = await open('app/src/app/Main.sj');
     const sj = vscode.workspace.getConfiguration('editor', doc).get('suggest.snippetsPreventQuickSuggestions');

@@ -10,12 +10,13 @@ import {
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import {
-    CheckParams, CheckRequest, CheckResult, EXPLAIN_PATH, ExplainCodeParams, ExplainCodeRequest, EXTENSION_ID, FindSourceFileParams, FindSourceFileRequest, FindSourceFileResult,
+    AllocationsParams, AllocationsRequest, AllocationsResult, CheckParams, CheckRequest, CheckResult, EXPLAIN_PATH, ExplainCodeParams, ExplainCodeRequest, EXTENSION_ID, FindSourceFileParams, FindSourceFileRequest, FindSourceFileResult,
     FindTypeParams, FindTypeRequest, FindTypeResult, IndexChangedNotification, ServerSettings, SyncBuildParams,
     SyncBuildRequest, SyncBuildResult, ToolchainMissingNotification, UnitSuite, UnitSuitesRequest,
 } from '../common/protocol';
 import { allTypes } from '../common/scanner';
-import { resolveToolchain, sdkStubsDir, setWorkspaceFolders, sjHomeFailureMessage, Toolchain } from '../common/toolchain';
+import { resolveToolchain, run, sdkStubsDir, setWorkspaceFolders, sjHomeFailureMessage, Toolchain } from '../common/toolchain';
+import { AllocationReport } from './allocations';
 import { CodeActions, unusedImportDiagnostics } from './actions';
 import { annotate, Checker, DiagnosticsHub, manifestDiagnostics } from './diagnostics';
 import { foldingRanges } from './folding';
@@ -106,6 +107,28 @@ const hub = new DiagnosticsHub(connection);
 let uriScheme: string | undefined;
 const manual = new Manual(() => tc().sjHome);
 hub.linkCode = code => uriScheme && manual.has(code) ? `${uriScheme}://${EXTENSION_ID}${EXPLAIN_PATH}?code=${code}` : undefined;
+const allocations = new AllocationReport(tc, projectSources, log, () => {
+    if (canRefreshInlay) void connection.languages.inlayHint.refresh();
+});
+
+/** Every .sj file `superj sources` lists for a Build.sj project (its own and its dependencies'), not the SDK's. */
+async function projectSources(root: string): Promise<string[]> {
+    const t = tc();
+    const r = await run(t, t.superj, ['sources', '--format=json'], root, { timeoutMs: 120000 });
+    const out: string[] = [];
+    try {
+        const visit = (v: unknown, key: string) => {
+            if (typeof v === 'string') { if (key !== 'sdkDir' && v.endsWith('.sj') && path.isAbsolute(v)) out.push(v); }
+            else if (Array.isArray(v)) v.forEach(x => visit(x, key));
+            else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) visit(x, k);
+        };
+        visit(JSON.parse(r.stdout.slice(r.stdout.indexOf('{'))), '');
+    } catch (e) {
+        log(`[allocations] superj sources failed in ${root}: ${r.stderr || e}`);
+    }
+    return out;
+}
+
 /** checkArgs, plus the opt-in memory warnings when they are on (each flag once). */
 function checkArgs(): string[] {
     const args = [...settings.checkArgs];
@@ -316,6 +339,7 @@ documents.onDidClose(e => {
     if (settings.checkOnType && e.document.uri.startsWith('file:')) void runCheck(e.document.uri, true);
 });
 documents.onDidSave(e => {
+    allocations.saved(e.document.uri);
     if (!settings.checkOnSave) return;
     void runCheck(e.document.uri);
 });
@@ -381,7 +405,7 @@ connection.languages.semanticTokens.onRange(p => {
 
 connection.languages.inlayHint.on(p => {
     const f = fileAt(p.textDocument.uri);
-    return f && !isBuildFile(p.textDocument.uri) ? inlay.hints(f, p.range, settings.inlayHints.parameterNames) : [];
+    return f && !isBuildFile(p.textDocument.uri) ? [...inlay.hints(f, p.range, settings.inlayHints.parameterNames), ...allocations.hints(f, p.range)] : [];
 });
 
 connection.onFoldingRanges(p => {
@@ -488,6 +512,8 @@ connection.onRequest(SyncBuildRequest, async (p: SyncBuildParams): Promise<SyncB
 // The client reports a missing toolchain for a check it asked for itself.
 // An explicit check must report a result: if a check-on-type for the same project cancels it,
 // run it again.
+connection.onRequest(AllocationsRequest, (p: AllocationsParams): Promise<AllocationsResult> => withProgress('superj: allocation report', () => allocations.toggle(p.uri, p.show)));
+
 connection.onRequest(ExplainCodeRequest, (p: ExplainCodeParams): string | null => manual.explain(p.code) ?? null);
 
 connection.onRequest(CheckRequest, (p: CheckParams) => withProgress('superj check', async () => {

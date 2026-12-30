@@ -176,6 +176,11 @@
         "command": "superj.explainCode",
         "title": "Explain Diagnostic Code",
         "category": "SuperJ"
+      },
+      {
+        "command": "superj.toggleAllocations",
+        "title": "Toggle Allocation Hints",
+        "category": "SuperJ"
       }
     ],
     "menus": {
@@ -205,6 +210,17 @@
         },
         {
           "command": "superj.debug",
+          "when": "editorLangId == superj"
+        },
+        {
+          "command": "superj.toggleAllocations",
+          "when": "editorLangId == superj"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "superj.toggleAllocations",
+          "group": "superj@1",
           "when": "editorLangId == superj"
         }
       ]
