@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as path from 'path';
 import { SuperJServer } from './client';
 import { registerExplain } from './explain';
 import { registerManifestSupport } from './manifest';
@@ -50,6 +51,17 @@ export async function activate(ctx: vscode.ExtensionContext) {
 
         vscode.commands.registerCommand('superj.run', (uri?: vscode.Uri | string, main?: string) => runFile(toUri(uri), main)),
         vscode.commands.registerCommand('superj.debug', (uri?: vscode.Uri | string, main?: string) => debugFile(toUri(uri), main)),
+        vscode.commands.registerCommand('superj.toggleAllocations', async (uri?: vscode.Uri) => {
+            const doc = uri ? undefined : vscode.window.activeTextEditor?.document;
+            const target = uri ?? (doc?.languageId === 'superj' ? doc.uri : undefined);
+            if (!target) { void vscode.window.showWarningMessage('Open a .sj file to see where its allocations go.'); return; }
+            // The report reads the files on disk.
+            if (doc?.isDirty) await doc.save();
+            const r = await server.allocations(target);
+            if (r.error) void vscode.window.showWarningMessage(`SuperJ: ${r.error}`);
+            else if (r.shown) vscode.window.setStatusBarMessage(`SuperJ: ${r.allocations} allocation(s), ${r.carveOuts} carve-out(s) in ${path.basename(target.fsPath)}`, 5000);
+            else vscode.window.setStatusBarMessage('SuperJ: allocation hints off', 3000);
+        }),
         vscode.commands.registerCommand('superj.check', async () => {
             const doc = vscode.window.activeTextEditor?.document;
             let uri = doc?.languageId === 'superj' ? doc.uri : undefined;

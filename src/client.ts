@@ -4,7 +4,7 @@
 import * as vscode from 'vscode';
 import { LanguageClient, LanguageClientOptions, ServerOptions, TransportKind } from 'vscode-languageclient/node';
 import {
-    CheckParams, CheckRequest, CheckResult, ExplainCodeParams, ExplainCodeRequest, FindSourceFileParams, FindSourceFileRequest, FindSourceFileResult,
+    AllocationsParams, AllocationsRequest, AllocationsResult, CheckParams, CheckRequest, CheckResult, ExplainCodeParams, ExplainCodeRequest, FindSourceFileParams, FindSourceFileRequest, FindSourceFileResult,
     FindTypeParams, FindTypeRequest, FindTypeResult, IndexChangedNotification, ServerSettings, SyncBuildParams, SyncBuildRequest,
     SyncBuildResult, ToolchainMissingNotification, ToolchainMissingParams, UnitSuite, UnitSuitesRequest,
 } from './common/protocol';
@@ -71,6 +71,8 @@ export class SuperJServer implements vscode.Disposable {
     syncBuild(root: string) { return this.request<SyncBuildParams, SyncBuildResult>(SyncBuildRequest, { root }); }
 
     check(uri: vscode.Uri) { return this.request<CheckParams, CheckResult>(CheckRequest, { uri: uri.toString() }); }
+
+    allocations(uri: vscode.Uri, show?: boolean) { return this.request<AllocationsParams, AllocationsResult>(AllocationsRequest, { uri: uri.toString(), show }); }
 
     explainCode(code: string) { return this.request<ExplainCodeParams, string | null>(ExplainCodeRequest, { code }); }
 

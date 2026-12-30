@@ -6,6 +6,9 @@
   * The new setting `superj.memoryWarnings` turns on the opt-in ones (`--warn-alloc-in-loop`, `--warn-no-reset-in-loop`, `--warn-string-concat-in-loop`, `--warn-scratch-length`, `--warn-static-scratch-in-loop`, `--warn-retained`).
   * **Use a StringBuilder** rewrites a String accumulated in a loop (`s = s + x` / `s += x`, `W_STRING_CONCAT_LOOP`) to append to a `StringBuilder`, with `toString()` where it is read after the loop. It is offered only where nothing else uses the variable, so the result means the same.
   * **Suppress with @NoWarn** on the method, for the warnings `@NoWarn` silences.
+* Allocation hints. **SuperJ: Toggle Allocation Hints** (editor context menu) shows where each allocation in the file goes, at the end of its line: `Point → stack`, `String → promoted out of block`, `Point → global (fallback: no-owner-record)`. It also shows calls carved out of an `arena` block or frame region: `Main.keep ✂ carved out of an arena block`.
+  * Hover a hint for the loop depth, the variable the allocation is bound to, whether its escape was witnessed or only assumed, and why a call was carved out.
+  * The hints come from `superj compile --dump-escape --report-carve-outs` over the file's project (with `test/support/` for test suites). They re-run on save, and an edited line drops its hint until then.
 * Error and warning codes link to the SuperJ manual: click `W_STRING_CONCAT_LOOP` in the Problems panel or hover to read its entry from `$SJ_HOME/manual/diagnostics.md` in a Markdown preview. **SuperJ: Explain Diagnostic Code** looks one up by name.
 
 ## 1.1.5

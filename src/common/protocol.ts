@@ -10,6 +10,11 @@ export interface SyncBuildResult { ok: boolean; roots: number; error?: string }
 /** Request: run `superj check` for the project (or loose file) holding `uri`, now. */
 export const CheckRequest = 'superj/check';
 
+/** Turn allocation hints for a file on or off (`show` omitted: toggle); runs the report when on. */
+export const AllocationsRequest = 'superj/allocations';
+export interface AllocationsParams { uri: string; show?: boolean }
+export interface AllocationsResult { shown: boolean; allocations: number; carveOuts: number; error?: string }
+
 /** The SuperJ manual's entry for a diagnostic code, as markdown; null when it has none. */
 export const ExplainCodeRequest = 'superj/explainCode';
 export interface ExplainCodeParams { code: string }
